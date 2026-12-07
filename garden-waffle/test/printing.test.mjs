@@ -358,3 +358,35 @@ test('Carrito estrecho: controles de 44px y entrega de $40 solo con domicilio',a
  assert.equal(address.required,false);
  assert.equal(page.get('count').textContent,2);
 });
+
+test('Tienda: congela los controles mientras crea Checkout y los recupera si falla la red',async()=>{
+ let checkoutCall,release,begin;
+ const started=new Promise(r=>{begin=r;});
+ const page=await pilotPage('store','',(path,options)=>{
+  if(path==='/api/catalog')return {catalog,stripe:true};
+  if(path==='/api/checkout'){
+   checkoutCall=JSON.parse(options.body);begin();
+   return new Promise(r=>{release=r;});
+  }
+  throw Error('Solicitud inesperada');
+ });
+ const add=page.get('products').find(n=>n.textContent==='Agregar al carrito');
+ const line=page.get('lines'),plus=()=>line.find(n=>n['aria-label']==='Agregar Fresa y crema');
+ const mode=page.get('mode'),form=page.get('order');mode.value='pickup';
+ await add.fire('click');
+ page.get('customer').value='Prueba';
+ const pending=form.fire('submit');
+ await started;
+ assert.equal(add.disabled,true);
+ assert.equal(plus().disabled,true);
+ assert.equal(mode.disabled,true);
+ assert.equal(page.get('customer').disabled,true);
+ assert.equal(page.get('checkout').textContent,'Preparando el pago…');
+ await add.fire('click');await plus().fire('click');await form.fire('submit');
+ assert.equal(page.get('count').textContent,1);
+ assert.deepEqual(checkoutCall.items,[{id:'fresa',quantity:1}]);
+ assert.equal(page.requests.filter(p=>p==='/api/checkout').length,1);
+ release({httpError:503,error:'No se pudo abrir Stripe.'});await pending;
+ assert.equal(mode.disabled,false);assert.equal(add.disabled,false);assert.equal(plus().disabled,false);
+ assert.equal(page.get('count').textContent,1);assert.equal(page.location.destination,undefined);
+});
