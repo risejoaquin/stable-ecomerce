@@ -26,7 +26,7 @@ Catálogo, carrito, modalidades, Checkout de Stripe test con webhook si se confi
 - Referencias: https://docs.zernio.com/webhooks y https://docs.zernio.com/webhooks/inbox/message-received.
 
 ## Impresión de prueba
-El ticket imprime solo su contenido en un ancho útil de 42 mm para papel POS-58. En el diálogo del navegador elige la impresora física, papel térmico vertical y quita encabezados/pies si el controlador los agrega. El navegador no garantiza impresión silenciosa ni corrige la cola de Windows. Imprimir prueba POS-58 no registra ninguna venta. Reimprimir un ticket existente no crea otra venta.
+El ticket imprime solo su contenido en un ancho útil de 42 mm para papel POS-58. En el diálogo del navegador elige la impresora física, papel térmico vertical y quita encabezados/pies si el controlador los agrega. El navegador no garantiza impresión silenciosa ni corrige la cola de Windows. Calibrar POS-58 no registra ninguna venta. Reimprimir un ticket existente no crea otra venta.
 
 ### Acceso, caja, CRM y reembolsos
 - En `/caja`, el operador inicia sesión con la credencial de piloto configurada en Railway. La sesión usa una cookie segura y caduca tras 8 horas o al reiniciar el servicio; se puede cerrar manualmente. No se aceptan llaves como token de acceso a las operaciones de caja.
@@ -48,4 +48,5 @@ El ticket imprime solo su contenido en un ancho útil de 42 mm para papel POS-58
 - Caja en efectivo y Stripe de prueba pagado descuentan una vez. Si otro pedido consume el último stock entre el inicio del cobro y la confirmación, el pedido que ya pagó queda retenido en inventario sin perder el pago; repón insumos y reintenta el descuento desde el pedido. Los reembolsos no reponen ingredientes automáticamente.
 - Cocina muestra pedidos pagados por preparar, para recoger o en reparto; la comanda térmica requiere el diálogo del navegador. La impresión automática y el resultado en papel siguen siendo verificaciones separadas.
 - En **Caja → Menú** cambia el precio en MXN o marca un waffle como agotado manualmente. Una receta sin insumos sigue agotada aunque se quite la pausa manual. El cambio no modifica ventas previas ni sesiones de Stripe ya iniciadas. Si un cliente confirma con un precio anterior, la web actualiza el carrito y solicita otra confirmación; Instagram indica cómo volver a cotizar.
-- En **Caja → Corte de caja**, abre un turno con el fondo físico inicial. El esperado suma exclusivamente ventas de mostrador cobradas en efectivo y registradas después de abrir; no incorpora Stripe, Instagram ni ventas anteriores sin turno. Introduce el efectivo contado y guarda la nota si hay una diferencia. Si entra una venta antes del cierre, refresca el esperado y revisa la diferencia antes de confirmar. Los cierres ya registrados aparecen en el historial y no se sobrescriben.
+
+El arqueo no forma parte de esta entrega de una sola operadora; se conserva el historial sin mostrar el módulo. El aviso de stock bajo queda en revisión antes de publicarse: configura un mínimo por insumo desde Inventario. No limita porciones por sí mismo.

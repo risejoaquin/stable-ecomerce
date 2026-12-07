@@ -541,3 +541,31 @@ test('Tienda y Caja usan textos de la operación sin ocultar que no hay cobros r
  assert.match(html,/Los cobros reales aún no están habilitados/);
  assert.match(html,/Calibrar POS-58/);
 });
+
+test('Inventario permite fijar el mínimo, abre el detalle desde el aviso y lo quita al dejarlo vacío',async()=>{
+ const attempts=[];
+ let item={id:'harina',name:'Harina',unit:'g',quantity:500,minimum:null,lowStock:false};
+ const snap=()=>({ingredients:[item],products:[],movements:[]});
+ const f=await pilotPage('pos','',(route,options)=>{
+  if(route==='/api/catalog')return {catalog};
+  if(route==='/api/operators/orders')return {orders:[]};
+  if(route==='/api/operators/inventory')return snap();
+  if(route==='/api/operators/inventory/alerts')return {lowStock:item.lowStock?[item]:[]};
+  if(route==='/api/operators/inventory/minimum'){
+   const body=JSON.parse(options.body);attempts.push(body);
+   item={...item,minimum:body.minimum,lowStock:body.minimum!==null&&item.quantity<=body.minimum};
+   return {inventory:snap()};
+  }
+  return {authenticated:true};
+ });
+ await f.get('view-inventory').fire('click');await new Promise(setImmediate);
+ assert.match(f.get('minimum-help').textContent,/Unidad: g/);
+ const field=f.get('minimum-quantity'),form=f.get('minimum-form');
+ field.value='500';await form.fire('submit');
+ assert.match(f.get('stock-list').text().join(' '),/Mínimo: 500 g.*Stock bajo/);
+ assert.equal(f.get('stock-alert').textContent,'1 insumo con stock bajo');
+ assert.equal(f.get('stock-alert').hidden,false);
+ field.value='';await form.fire('submit');
+ assert.equal(f.get('stock-alert').hidden,true);
+ assert.deepEqual(attempts,[{ingredientId:'harina',minimum:500},{ingredientId:'harina',minimum:null}]);
+});

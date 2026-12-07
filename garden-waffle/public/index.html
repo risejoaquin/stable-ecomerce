@@ -27,7 +27,7 @@
 <button class="btn" id="sign-in" disabled>Entrar a caja</button></form>
 <p id="auth-message" class="message" role="status">Comprobando la sesión…</p>
 <div id="operator-panel" hidden>
-  <div class="ops-toolbar"><div class="shop-availability"><span id="shop-status" role="status">Consultando pedidos web…</span><button id="shop-toggle" type="button" class="outline" hidden>Pausar pedidos web</button></div><button id="sign-out" type="button" class="text-action">Cerrar sesión</button></div>
+  <div class="ops-toolbar"><div class="shop-availability"><span id="shop-status" role="status">Consultando pedidos web…</span><button id="shop-toggle" type="button" class="outline" hidden>Pausar pedidos web</button></div><button id="stock-alert" type="button" class="stock-alert" aria-live="polite" hidden></button><button id="sign-out" type="button" class="text-action">Cerrar sesión</button></div>
   <nav class="ops-nav" aria-label="Vistas de operación">
     <button type="button" class="outline" id="view-pos" aria-controls="panel-pos" aria-pressed="true">Caja</button>
     <button type="button" class="outline" id="view-crm" aria-controls="crm" aria-pressed="false">Pedidos</button>
@@ -123,6 +123,13 @@
       <div id="inventory-content" hidden>
         <section aria-labelledby="stock-title">
           <h3 id="stock-title">Insumos y existencias</h3><ul id="stock-list" class="inventory-list"></ul>
+          <details class="ops-fold"><summary>Configurar alerta de stock bajo</summary>
+            <form id="minimum-form"><label>Insumo<select id="minimum-ingredient" required></select></label>
+              <label id="minimum-label">Cantidad mínima<input id="minimum-quantity" type="number" inputmode="numeric" min="0" max="1000000000" step="1" aria-describedby="minimum-help"></label>
+              <p id="minimum-help" class="ops-hint">Se avisa al llegar al mínimo. Déjalo vacío para quitar el aviso. No cambia las porciones disponibles.</p>
+              <button id="minimum-save" type="submit" class="btn">Guardar mínimo</button>
+            </form>
+          </details>
         </section>
         <details class="ops-fold"><summary>Dar de alta un insumo</summary>
           <form id="ingredient-form">

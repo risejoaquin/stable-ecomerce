@@ -444,6 +444,7 @@ async function startOperators() {
   shopStatus.textContent=state?'Recibiendo pedidos web.':'Nuevos pedidos web en pausa. Los anteriores se siguen atendiendo.';
  }
  async function refreshOperatorSummary(epoch){
+  void refreshLowStock(epoch);
   const [shop,totals]=await Promise.allSettled([api('/api/operators/shop'),api('/api/operators/cash-summary')]);
   if(!active||epoch!==version)return;
   if(!shopBusy&&shop.status==='fulfilled')showShop(shop.value.ordersOpen);
@@ -474,6 +475,7 @@ async function startOperators() {
    resetRegister();
    menuList.replaceChildren();menuMessage.textContent='';
    shopState=null;shopToggle.hidden=true;shopStatus.removeAttribute('data-state');shopStatus.textContent='Consultando pedidos web…';$('kitchen-sync').textContent='Sin actualización confirmada.';if(cashToday){cashToday.hidden=true;cashToday.textContent='';}
+   $('stock-alert').hidden=true;$('stock-alert').textContent='';lowStockRevision++;
    inventory=null;inventoryTicket++;inventoryBusy=false;inventoryControls(false);recipeDraft.clear();recipeProduct='';movementIntent=null;$('inventory-content').hidden=true;
    for(const id of ['stock-list','recipe-lines','movement-list','movement-ingredient','recipe-ingredient','recipe-product'])$(id).replaceChildren();
    for(const id of ['ingredient-name','movement-note','movement-quantity','recipe-quantity'])$(id).value='';
@@ -493,7 +495,7 @@ async function startOperators() {
   for(const [name,id] of Object.entries(views)){$(id).hidden=name!==view;$('view-'+name).setAttribute('aria-pressed',String(name===view));}
   if(active&&view==='cash-register')void loadRegister();
   if(active&&view==='menu')void loadOperatorMenu();
-  if(active&&view==='inventory'&&!inventory)void refreshInventory();
+  if(active&&view==='inventory')void refreshInventory();
   if(view!=='kitchen')stopKitchenTick();
   if(view==='kitchen')scheduleKitchen();
  }
@@ -734,12 +736,49 @@ async function startOperators() {
   field.min=adjustment?-1000000000:1;field.max=1000000000;$('movement-note').required=adjustment;
   $('movement-hint').textContent=adjustment?'Ingresa una variación positiva o negativa. Anota el motivo; no se permiten existencias negativas.':'Usa unidades enteras. Ejemplo: 1 kg se registra como 1000 g.';
  }
+ let lowStockRevision=0;
+ function showLowStock(items){
+  const alert=$('stock-alert'),n=items.length;
+  const label=n===1?'1 insumo con stock bajo':n+' insumos con stock bajo';
+  alert.hidden=n===0;
+  if(alert.textContent!==(n?label:''))alert.textContent=n?label:'';
+ }
+ async function refreshLowStock(epoch){
+  const revision=++lowStockRevision;
+  try{
+   const result=await api('/api/operators/inventory/alerts');
+   if(active&&version===epoch&&revision===lowStockRevision&&Array.isArray(result.lowStock))showLowStock(result.lowStock);
+  }catch{}
+ }
+ function loadMinimumField(){
+  const input=$('minimum-quantity'),i=inventory?.ingredients.find(item=>item.id===$('minimum-ingredient').value);
+  input.value=i?.minimum==null?'':String(i.minimum);
+  $('minimum-help').textContent=(i?'Unidad: '+i.unit+'. ':'')+'Se avisa al llegar al mínimo. Déjalo vacío para quitar el aviso. No cambia las porciones disponibles.';
+ }
+ $('stock-alert').addEventListener('click',()=>switchView('inventory'));
+ $('minimum-ingredient').addEventListener('input',loadMinimumField);
+ $('minimum-form').addEventListener('submit',e=>{
+  e.preventDefault();if(inventoryBusy)return;
+  const ingredientId=$('minimum-ingredient').value,raw=$('minimum-quantity').value.trim();
+  if(!inventory?.ingredients.some(i=>i.id===ingredientId)||raw!==''&&(!/^\d{1,10}$/.test(raw)||Number(raw)>1000000000)){
+   inventoryMessage.textContent='Ingresa una cantidad mínima entera o deja el campo vacío.';return;
+  }
+  return requestInventory(()=>api('/api/operators/inventory/minimum',{body:{ingredientId,minimum:raw===''?null:Number(raw)}}),'Mínimo del insumo guardado.');
+ });
  function paintInventory({resetRecipe=false}={}){
   if(!inventory)return;
   $('inventory-content').hidden=false;
   const ingredients=inventory.ingredients,byId=new Map(ingredients.map(i=>[i.id,i]));
   const stocks=$('stock-list');stocks.replaceChildren();
-  for(const i of ingredients){const item=el('li','','row');item.append(el('span',i.name),el('strong',i.quantity.toLocaleString('es-MX')+' '+i.unit));stocks.append(item);}
+  for(const i of ingredients){
+   const item=el('li','','row'),name=el('div');
+   name.append(el('strong',i.name));
+   if(i.minimum!=null)name.append(el('small','Mínimo: '+i.minimum.toLocaleString('es-MX')+' '+i.unit));
+   if(i.lowStock)name.append(el('span','Stock bajo','stock-state stock-low'));
+   item.append(name,el('strong',i.quantity.toLocaleString('es-MX')+' '+i.unit));stocks.append(item);
+  }
+  lowStockRevision++;showLowStock(ingredients.filter(i=>i.lowStock));
+  putOptions('minimum-ingredient',ingredients,i=>i.name+' ('+i.unit+')');loadMinimumField();
   if(!ingredients.length)stocks.append(el('li','Todavía no hay insumos. Registra el primero para comenzar.'));
   putOptions('movement-ingredient',ingredients,i=>i.name+' ('+i.unit+')');
   putOptions('recipe-ingredient',ingredients,i=>i.name+' ('+i.unit+')');
@@ -755,8 +794,8 @@ async function startOperators() {
   movementHint();syncProductAvailability();
  }
  function inventoryControls(busy){
-  for(const id of ['ingredient-save','inventory-refresh','movement-save','recipe-add','recipe-save'])$(id).disabled=busy;
-  if(!busy&&inventory){$('movement-save').disabled=!inventory.ingredients.length;showRecipeDraft();}
+  for(const id of ['ingredient-save','inventory-refresh','movement-save','recipe-add','recipe-save','minimum-save','minimum-ingredient','minimum-quantity'])$(id).disabled=busy;
+  if(!busy&&inventory){$('minimum-save').disabled=!inventory.ingredients.length;$('movement-save').disabled=!inventory.ingredients.length;showRecipeDraft();}
  }
  async function requestInventory(run,success,{resetRecipe=false,done}={}){
   if(!active||inventoryBusy)return;
@@ -863,6 +902,7 @@ async function startOperators() {
     return;
    }
    orders=data.orders;renderOrders();
+   if(background)void refreshLowStock(epoch);
    crmMessage.textContent=orders.length?'Pedidos cargados: '+orders.length+'.':'Aún no hay pedidos.';
    kitchenMessage.textContent='Cola actualizada.';kitchenMessage.setAttribute('data-sync-error','false');
   }catch(error){

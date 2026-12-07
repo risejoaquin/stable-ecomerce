@@ -162,9 +162,10 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
     return respond(200,{date,timezone,...db.cashSalesRange(start,end)});
    }
    if(m==='GET'&&p==='/api/operators/inventory'){checkOps(req);return respond(200,db.inventory.dto());}
+   if(m==='GET'&&p==='/api/operators/inventory/alerts'){checkOps(req);return respond(200,{lowStock:db.inventory.lowStock()});}
    const recipeRoute=p.match(/^\/api\/operators\/inventory\/recipes\/([a-z0-9_-]{1,40})$/);
    const stockRetryRoute=p.match(/^\/api\/operators\/orders\/([a-f\d-]{36})\/inventory\/retry$/i);
-   if(m==='POST'&&(p==='/api/operators/inventory/ingredients'||p==='/api/operators/inventory/movements'||recipeRoute||stockRetryRoute)){
+   if(m==='POST'&&(p==='/api/operators/inventory/ingredients'||p==='/api/operators/inventory/movements'||p==='/api/operators/inventory/minimum'||recipeRoute||stockRetryRoute)){
     checkOps(req);
     if(!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type']??''))throw err(415,'Se espera JSON.');
     const {body}=await jsonBody(req,8192);
@@ -179,6 +180,7 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
       return {order:staffOrder(o)};
      }
      if(recipeRoute)db.inventory.setRecipe(recipeRoute[1],body);
+     else if(p.endsWith('/minimum'))db.inventory.setMinimum(body);
      else if(p.endsWith('/ingredients'))db.inventory.setupIngredient(body);
      else db.inventory.movement(body);
      return {inventory:db.inventory.dto()};
