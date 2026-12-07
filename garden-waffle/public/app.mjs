@@ -131,6 +131,18 @@ function illustration(color){
  const art=el('div','','art '+color),plate=el('div','','plate'),waffle=el('div','','waffle');
  art.setAttribute('aria-hidden','true');for(let i=0;i<4;i++)waffle.append(el('i'));plate.append(waffle);art.append(plate);return art;
 }
+const menuPhotos=new Map([
+ ['fresa',['fresa-y-crema','Waffle dorado con fresas y crema']],
+ ['pollo_picante',['chicken-spicy-honey','Waffle dorado con pollo crujiente y miel picante']]
+]);
+function productArt(product){
+ const photo=menuPhotos.get(product.id);
+ if(!photo)return illustration(product.color);
+ const [file,alt]=photo,frame=el('div','','menu-photo'),img=el('img');
+ img.src='/brand/'+file+'.webp';img.alt=alt;img.width=800;img.height=600;img.loading='lazy';img.decoding='async';
+ img.addEventListener('error',()=>frame.replaceChildren(illustration(product.color)),{once:true});
+ frame.append(img);return frame;
+}
 function productTitle(p){return p.title??'Waffle de '+p.name;}
 function productLimit(p){
  if(!p||p.active===false||p.paused===true)return 0;
@@ -148,7 +160,7 @@ function paintCatalog(){
  for(const p of products){
   const c=el('article','','card'),add=button('Agregar al carrito',()=>adjust(p.id,1)),stock=availabilityText(p);
   catalogAdd.set(p.id,add);add.disabled=productLimit(p)===0||checkoutBusy||checkoutHeld;
-  c.append(illustration(p.color),el('p',p.tag,'meta'),el('h3',productTitle(p)),el('p',p.description),el('strong',money(p.cents)));
+  c.append(productArt(p),el('p',p.tag,'meta'),el('h3',productTitle(p)),el('p',p.description),el('strong',money(p.cents)));
   if(stock)c.append(el('p',stock,'stock-state catalog-stock'));
   c.append(el('br'),add);$('products').append(c);
   const op=el('option',p.name+' · '+money(p.cents)+(stock?' · '+stock:''));op.value=p.id;op.disabled=productLimit(p)===0;picker.append(op);

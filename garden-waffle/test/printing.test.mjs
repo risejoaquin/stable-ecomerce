@@ -516,3 +516,21 @@ test('Caja ofrece botones directos, respeta disponibilidad y prepara el cambio s
  assert.equal(page.get('save-sale').disabled,false);
  assert.ok(!page.requests.includes('/api/operators/sales'));
 });
+
+test('Tienda integra el sello y muestra fotos locales distintas para sus dos waffles',async()=>{
+ const [html,css]=await Promise.all(['index.html','style.css'].map(name=>readFile(new URL('../public/'+name,import.meta.url),'utf8')));
+ assert.match(html,/<div class="hero-brand"><img[^>]*src="\/brand\/garden-waffles\.png"/);
+ assert.match(html,/Fotos ilustrativas/);
+ assert.match(css,/\.hero-brand-mark\{[^}]*mix-blend-mode:multiply/);
+ const page=await pilotPage('store','',()=>({catalog,stripe:false}));
+ const images=page.get('products').children.map(card=>card.find(n=>n.tagName==='img'));
+ assert.deepEqual(images.map(i=>i.src),['/brand/fresa-y-crema.webp','/brand/chicken-spicy-honey.webp']);
+ assert.match(images[0].alt,/fresas y crema/);
+ assert.match(images[1].alt,/pollo crujiente/);
+ for(const image of images){
+  assert.equal(image.width,800);assert.equal(image.height,600);
+  const bytes=await readFile(new URL('../public'+image.src,import.meta.url));assert.equal(bytes.toString('ascii',8,12),'WEBP');
+ }
+ const original=await readFile(new URL('../public/brand/garden-waffles.png',import.meta.url));
+ assert.equal(original.toString('ascii',1,4),'PNG');
+});

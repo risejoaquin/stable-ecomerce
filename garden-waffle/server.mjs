@@ -8,7 +8,7 @@ import {openStore} from './store.mjs';
 import {makeStripeRefunds} from './refunds.mjs';
 import {makeOperatorAuth} from './operators-auth.mjs';
 import {validZernio,processZernio,startZernioOutbox,isZernioPilotReady,validZernioEnvelope} from './instagram.mjs';
-const urls={'/caja':['index.html','text/html; charset=utf-8'],'/':['index.html','text/html; charset=utf-8'],'/app.mjs':['app.mjs','text/javascript; charset=utf-8'],'/style.css':['style.css','text/css; charset=utf-8']};
+const urls={'/caja':['index.html','text/html; charset=utf-8'],'/':['index.html','text/html; charset=utf-8'],'/app.mjs':['app.mjs','text/javascript; charset=utf-8'],'/style.css':['style.css','text/css; charset=utf-8'],'/brand/garden-waffles.png':['brand/garden-waffles.png','image/png'],'/brand/fresa-y-crema.webp':['brand/fresa-y-crema.webp','image/webp'],'/brand/chicken-spicy-honey.webp':['brand/chicken-spicy-honey.webp','image/webp']};
 const clean=(x,max)=>typeof x==='string'?x.trim().replace(/\s+/g,' ').slice(0,max):'';
 const err=(status,message,extra={})=>Object.assign(new Error(message),{status,...extra});
 const digest=x=>createHash('sha256').update(x).digest();
