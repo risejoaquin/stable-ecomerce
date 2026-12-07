@@ -1,0 +1,86 @@
+import {createHash,createHmac,timingSafeEqual,randomUUID} from 'node:crypto';
+import {quote,formatCurrency,fromMinorUnits,catalog} from './domain.mjs';
+const short=(s,n)=>typeof s==='string'&&s.length<=n?s:'';
+const simplify=s=>s.normalize('NFD').replace(/\p{M}/gu,'').trim().toLowerCase();
+const trim=(s,n)=>s.trim().replace(/\s+/g,' ').slice(0,n);
+const mx=s=>formatCurrency(fromMinorUnits(s));
+export function validZernio(raw,signature,secret){
+ if(!secret||typeof signature!=='string'||!/^[a-f0-9]{64}$/i.test(signature))return false;
+ return timingSafeEqual(Buffer.from(signature,'hex'),createHmac('sha256',secret).update(raw).digest());
+}
+export function parseInstagram(text){
+ const lines=text.trim().split(/\n|;/).map(s=>s.trim()).filter(Boolean);
+ if(!lines.length)return {action:'ignore'};
+ const head=simplify(lines[0]);
+ if(head==='menu')return {action:'menu'};
+ if(head==='pedido'){
+  const fields={};
+  for(const l of lines.slice(1)){
+   const colon=l.indexOf(':');if(colon<1)continue;
+   const key=simplify(l.slice(0,colon));const value=trim(l.slice(colon+1),170);
+   if(['producto','cantidad','modalidad','nombre','direccion'].includes(key))fields[key]=value;
+  }
+  const product=catalog.find(p=>[p.id,simplify(p.name)].includes(simplify(fields.producto??'')));
+  const qty=Number(fields.cantidad??0),mode=simplify(fields.modalidad??'');
+  return {action:'draft',product,qty,mode:mode==='recoger'?'pickup':mode==='entrega'||mode==='domicilio'?'delivery':'',name:trim(fields.nombre??'',80),address:fields.direccion??''};
+ }
+ const token=/^confirmo ([\da-f]{8})$/.exec(head)?.[1];if(token)return {action:'confirm',token};
+ return {action:'ignore'};
+}
+const form='Escribe en un mensaje: PEDIDO; Producto: fresa o chocolate; Cantidad: 1; Modalidad: recoger o entrega; Nombre: tu nombre. Si es entrega, agrega Dirección: calle y referencia. El envío cuesta $40 MXN. No envíes datos de pago.';
+export function processZernio({db,body,accountId,allowedSender,live=false,now=Date.now()}){
+ if(body?.event==='webhook.test'||body?.test===true)return {ignored:true};
+ const m=body?.message, event=short(body?.id,180);
+ if(body?.event!=='message.received'||m?.direction!=='incoming'||m?.platform!=='instagram'||body?.account?.accountId!==accountId||body?.metadata?.standby||!event)return {ignored:true};
+ const conv=short(m.conversationId,180), sender=short(m.sender?.id,180), text=short(m.text,1600), sent=Date.parse(m.sentAt);
+ if(!conv||!sender||!text||!Number.isFinite(sent)||sent<now-86300000||sent>now+60000||(!live&&(!allowedSender||sender!==allowedSender)))return {ignored:true};
+ const key=createHash('sha256').update(JSON.stringify([accountId,conv,sender])).digest('hex'),parsed=parseInstagram(text);
+ if(parsed.action==='ignore')return {ignored:true};
+ return db.zTransaction(()=>{
+  if(!db.zRegister(event,now))return {duplicate:true};
+  const prior=db.zDraft(key);
+  if(prior&&prior.sent>sent)return {ignored:true};
+  let response;
+  if(parsed.action==='menu'){
+   response='Menú de prueba: '+catalog.map(x=>x.name+' '+mx(x.cents)).join(' · ')+'. '+form;
+  } else if(parsed.action==='draft'){
+   const {product,qty,mode,name,address}=parsed;
+   if(!product||!Number.isInteger(qty)||qty<1||qty>10||!mode||!name||(mode==='delivery'&&!address))response=form;
+   else{
+    const q=quote([{id:product.id,quantity:qty}],mode),token=randomUUID().slice(0,8);
+    db.zSaveDraft(key,token,sent,now+1800000,{mode,details:{...q,name,address:mode==='delivery'?address:'',cash:null,change:null}});
+    response=qty+' × '+product.name+' · '+(mode==='delivery'?'Entrega '+mx(q.delivery):'Recoger')+' · Total '+mx(q.total)+'. Si está bien, responde CONFIRMO '+token+'. Es una prueba y no se hará ningún cobro.';
+   }
+  }else if(!prior||prior.token!==parsed.token||prior.expires<now){
+   response='No tengo una cotización activa para ese código. '+form;
+  }else if(prior.folio){
+   response='Ese pedido ya se registró. Folio '+prior.folio.slice(0,8)+'. No se ha marcado como pagado.';
+  }else{
+   const req=randomUUID(),folio=randomUUID(),q=prior.data.details,ord=db.put({request_id:req,folio,fingerprint:event,source:'instagram',payment:'unpaid',created:new Date(now).toISOString(),fulfillment:prior.data.mode,total_minor:q.total,details:q});
+   db.zConfirm(key,ord.folio,sent);
+   response='Pedido de prueba registrado. Folio '+ord.folio.slice(0,8)+'. No se ha marcado como pagado.';
+  }
+  db.zQueue(event,accountId,conv,response,Math.min(now+1800000,sent+86300000));
+  return {queued:true};
+ });
+}
+export function startZernioOutbox({db,apiKey,fetcher=fetch}){
+ if(!apiKey)return ()=>{};
+ let busy=false;
+ const tick=setInterval(async()=>{
+  if(busy)return;
+  busy=true;let row;
+  try{
+   row=db.zTake(Date.now());if(!row)return;
+   const response=await fetcher('https://zernio.com/api/v1/inbox/conversations/'+encodeURIComponent(row.conversation)+'/messages',{
+    method:'POST',headers:{authorization:'Bearer '+apiKey,'content-type':'application/json'},
+    body:JSON.stringify({accountId:row.account,message:row.reply}),signal:AbortSignal.timeout(6000)
+   });
+   db.zMark(row.event,response.ok?'sent':'failed');
+  }catch{
+   // If the acknowledgement was lost, do not resend automatically.
+   if(row)try{db.zMark(row.event,'unknown');}catch{}
+  }finally{busy=false;}
+ },1100);
+ tick.unref();return ()=>clearInterval(tick);
+}

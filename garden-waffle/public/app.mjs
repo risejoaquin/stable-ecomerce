@@ -17,6 +17,18 @@ function illustration(color){
  art.setAttribute('aria-hidden','true');for(let i=0;i<4;i++)waffle.append(el('i'));plate.append(waffle);art.append(plate);return art;
 }
 function items(){return [...cart].map(([id,quantity])=>({id,quantity}));}
+function detail(p){
+ const panel=$('detail'),d=$('product-detail'),h=el('h2','Waffle de '+p.name.toLowerCase());h.id='detail-title';
+ panel.replaceChildren(illustration(p.color),h,el('p',p.description),el('strong',money(p.cents)),el('br'),button('Agregar al carrito',()=>{adjust(p.id,1);d.close();}));
+ d.showModal();
+}
+$('close-detail').addEventListener('click',()=>$('product-detail').close());
+function showTicket(order){
+ const t=$('ticket');
+ const rows=[el('h3','Garden Waffle'),el('p','TICKET DE PRUEBA'),el('p','Folio: '+order.folio.slice(0,8).toUpperCase()),el('p',new Date(order.created).toLocaleString('es-MX',{timeZone:'America/Hermosillo'})),...order.details.lines.map(l=>row(l.name+' × '+l.quantity,money(l.unit*l.quantity))),row('Total',money(order.total)),row('Efectivo',money(order.details.cash)),row('Cambio',money(order.details.change))];
+ t.hidden=false;t.replaceChildren(...rows,button('Imprimir ticket',()=>{const receipt=$('print-receipt');receipt.replaceChildren(...rows.map(x=>x.cloneNode(true)));receipt.hidden=false;window.print();}));
+}
+window.addEventListener('afterprint',()=>{$('print-receipt').hidden=true;});
 function adjust(id,offset){const n=Math.min(10,(cart.get(id)??0)+offset);if(n<=0)cart.delete(id);else cart.set(id,n);webKey=null;render();}
 function row(left,right){const d=el('div','','row');d.append(el('span',left),el('strong',right));return d;}
 function render(){
@@ -34,7 +46,7 @@ try{
  const data=await api('/api/catalog');products=data.catalog;stripe=data.stripe;
  for(const p of products){
   const c=el('article','','card');
-  c.append(illustration(p.color),el('p',p.tag,'meta'),el('h3','Waffle de '+p.name.toLowerCase()),el('p',p.description),el('strong',money(p.cents)),el('br'),button('Agregar al carrito',()=>adjust(p.id,1)));
+  c.append(illustration(p.color),el('p',p.tag,'meta'),el('h3','Waffle de '+p.name.toLowerCase()),el('p',p.description),el('strong',money(p.cents)),el('br'),button('Agregar al carrito',()=>adjust(p.id,1)),button('Ver detalle',()=>detail(p)));
   $('products').append(c);const op=el('option',p.name+' · '+money(p.cents));op.value=p.id;$('pos-item').append(op);
  }
  if(!stripe)msg.textContent='Stripe de prueba aún no está conectado. Puedes probar el menú y el carrito.';
@@ -55,15 +67,15 @@ $('order').addEventListener('submit',async e=>{
 $('cashier').addEventListener('input',()=>{posKey=null;});
 $('cashier').addEventListener('submit',async e=>{
  e.preventDefault();const sb=e.submitter;sb.disabled=true;
- const p=$('pos-message'),t=$('ticket');
+ const p=$('pos-message');
  try{
   posKey??=crypto.randomUUID();
   const order=await api('/api/operators/sales',{key:$('key').value,body:{requestId:posKey,items:[{id:$('pos-item').value,quantity:Number($('pos-qty').value)}],cash:Math.round(Number($('cash').value)*100)}});
   p.textContent='Venta guardada.';
-  t.hidden=false;t.replaceChildren(el('h3','Garden Waffle'),el('p','Ticket de prueba · '+order.folio),...order.details.lines.map(l=>row(l.name+' × '+l.quantity,money(l.unit*l.quantity))),row('Total',money(order.total)),row('Efectivo',money(order.details.cash)),row('Cambio',money(order.details.change)),button('Imprimir ticket',()=>print()));
+  showTicket(order);
  }catch(ex){p.textContent=ex.message;}finally{sb.disabled=false;}
 });
 $('recent').addEventListener('click',async()=>{
- try{const data=await api('/api/operators/orders',{key:$('key').value});const names={web:'Web',pos:'Caja',instagram:'Instagram'};$('orders').replaceChildren(...data.orders.map(o=>row((names[o.source]??o.source)+' · '+o.folio.slice(0,8)+' · '+o.payment,money(o.total))));$('pos-message').textContent=data.orders.length?'Pedidos cargados.':'Aún no hay pedidos.';}
+ try{const data=await api('/api/operators/orders',{key:$('key').value});const names={web:'Web',pos:'Caja',instagram:'Instagram'};$('orders').replaceChildren(...data.orders.map(o=>{const r=row((names[o.source]??o.source)+' · '+o.folio.slice(0,8)+' · '+o.payment,money(o.total));if(o.source==='pos')r.append(button('Ver ticket',()=>showTicket(o)));return r;}));$('pos-message').textContent=data.orders.length?'Pedidos cargados.':'Aún no hay pedidos.';}
  catch(ex){$('pos-message').textContent=ex.message;}
 });

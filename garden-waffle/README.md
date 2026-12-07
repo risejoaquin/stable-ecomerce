@@ -8,10 +8,22 @@ Node 24; no requiere instalar dependencias.
 npm test
 npm start
 ```
-La aplicación abre en el puerto 3000. Para caja, define `GW_OPERATOR_KEY` con un secreto aleatorio de al menos 20 caracteres; no se incluye en el repo. Para Stripe, solo acepta `GW_STRIPE_TEST_KEY`, `GW_STRIPE_WEBHOOK_SECRET` y `GW_PUBLIC_URL` (origen HTTPS sin ruta). Webhook POST `/webhooks/stripe`: `checkout.session.completed` y `checkout.session.async_payment_succeeded`. Probar con datos ficticios. Sin credenciales, el checkout y la caja se cierran en lugar de simular pagos.
+La aplicación abre en el puerto 3000. Caja y reimpresión: abre `/caja`. Para caja, define `GW_OPERATOR_KEY` con un secreto aleatorio de al menos 20 caracteres; no se incluye en el repo. Para Stripe, solo acepta `GW_STRIPE_TEST_KEY`, `GW_STRIPE_WEBHOOK_SECRET` y `GW_PUBLIC_URL` (origen HTTPS sin ruta). Webhook POST `/webhooks/stripe`: `checkout.session.completed` y `checkout.session.async_payment_succeeded`. Probar con datos ficticios. Sin credenciales, el checkout y la caja se cierran en lugar de simular pagos.
 
 ## Railway
 Servicio nuevo, rama `feat/garden-waffle`, carpeta raíz `/garden-waffle`. Un único proceso y una única réplica. Para persistir entre despliegues, crear volumen exclusivo y montarlo en `/app/data`; usar `GW_DB_PATH=/app/data/garden.sqlite`. Healthcheck `/healthz`. No montar ningún volumen ni reutilizar variables de Selfcare. SQLite exclusivo es para el piloto de una sola instancia; migrar a Postgres aislado si se necesitan varias réplicas o transacciones concurrentes más complejas.
 
 ## Alcance de este corte
-Catálogo, carrito, modalidades, Checkout de Stripe test con webhook si se configura, caja con ticket imprimible y lista de pedidos. No habilita pagos vivos, no conecta Zernio/Instagram y no reproduce todo Figma. Antes de uso comercial, agregar catálogo aprobado, inventario/horario según alcance, cuenta y roles por operador, mecanismos de gestión de datos personales, cobertura de entrega, observabilidad y pruebas de los proveedores reales.
+Catálogo, carrito, modalidades, Checkout de Stripe test con webhook si se configura, caja con ticket imprimible y lista de pedidos. No habilita pagos vivos ni reproduce todo Figma. El adaptador de Instagram permanece apagado hasta configurar sus variables en el entorno de prueba. Antes de uso comercial, agregar catálogo aprobado, inventario/horario según alcance, cuenta y roles por operador, mecanismos de gestión de datos personales, cobertura de entrega, observabilidad y pruebas de los proveedores reales.
+
+
+## Instagram en modo de pruebas
+- Suscribir `message.received` en Zernio al endpoint `POST /webhooks/zernio`. Usa `GW_ZERNIO_WEBHOOK_SECRET` (mínimo 20 caracteres), `GW_ZERNIO_API_KEY`, `GW_ZERNIO_ACCOUNT_ID` y `GW_ZERNIO_TEST_SENDER_ID`.
+- Sin DM de la cuenta y remitente permitidos, no se envía ni se registra nada. **No configurar `GW_ZERNIO_LIVE=true` en esta demo.**
+- Contrato: firma HMAC sobre el cuerpo, deduplicación, y salida por el endpoint oficial de Inbox como { accountId, message }. Los eventos de prueba del panel se reconocen sin responder.
+- En DM, escribe `MENU` o `PEDIDO; Producto: fresa; Cantidad: 2; Modalidad: recoger; Nombre: Prueba`. El bot cotiza; responde `CONFIRMO <código>`. El pedido estará en `/caja`, origen Instagram, pendiente de pago. No se simula un cobro.
+- Envío incierto queda registrado como `unknown` sin reintento automático ni mensajes duplicados intencionales. No se guardan textos de conversación ni URLs de adjuntos; se conservan datos del borrador/pedido de prueba. Antes de producción definir caducidad, borrado de datos y monitor de fallos.
+- Referencias: https://docs.zernio.com/webhooks y https://docs.zernio.com/webhooks/inbox/message-received.
+
+## Impresión de prueba
+El ticket imprime solo su contenido en un ancho útil de 48 mm para papel POS-58. En el diálogo del navegador elige la impresora física, papel térmico vertical y quita encabezados/pies si el controlador los agrega. El navegador no garantiza impresión silenciosa ni corrige la cola de Windows. Reimprimir un ticket existente no crea otra venta.

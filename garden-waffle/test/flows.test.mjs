@@ -50,3 +50,10 @@ test('Stripe test cotiza en servidor y solo confirma webhook firmado',async()=>{
  const status=await (await fetch(url+'/api/status/'+o.folio)).json();
  assert.equal(status.payment,'paid');assert.equal(status.address,undefined);
 });
+test('la caja tiene una pantalla separada',async()=>{
+ const [store,pos]=await Promise.all([fetch(url+'/').then(r=>r.text()),fetch(url+'/caja').then(r=>r.text())]);
+ assert.match(store,/data-page="store"/);assert.match(pos,/data-page="pos"/);assert.match(pos,/id="print-receipt"/);
+});
+test('webhook de Instagram no se abre sin configuración de pruebas',async()=>{
+ assert.equal((await post('/webhooks/zernio',{id:'sample'})).status,503);
+});

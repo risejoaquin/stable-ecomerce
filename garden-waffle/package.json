@@ -1,1 +1,14 @@
-{"name":"garden-waffle-pilot","private":true,"version":"0.1.0","type":"module","engines":{"node":">=24"},"scripts":{"start":"node server.mjs","test":"node --test"}}
+{
+  "name": "garden-waffle-pilot",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test",
+    "build": "node --check domain.mjs && node --check store.mjs && node --check server.mjs && node --check instagram.mjs && node --check volume.mjs && node --check public/app.mjs"
+  }
+}
