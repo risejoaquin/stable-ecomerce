@@ -21,7 +21,7 @@ Ejecución reproducible: Node 24, `npm run build && npm test`. Las pruebas local
 ## Comprobación presencial: POS-58
 
 1. En Windows, abre la cola POS-58 y verifica que no esté pausada. Si hay trabajos atorados, anota el estado antes de cambiar nada.
-2. Abre Caja > Punto de venta > Imprimir prueba POS-58. En Chrome o Edge selecciona la impresora física POS-58, papel de 58 mm, escala 100 %, sin márgenes ni encabezados/pies. No registres una venta para calibrar.
+2. Abre /caja, inicia sesión y, en la pestaña «Caja», pulsa «Imprimir prueba POS-58». En Chrome o Edge selecciona la impresora física POS-58, papel de 58 mm, escala 100 %, sin márgenes ni encabezados/pies. No registres una venta para calibrar.
 3. En papel, comprueba que se vea la barra vertical de ambos extremos, que se lea «Canción · Café», que el nombre largo no tape el importe y que aparezcan completos «$210.50» y «FIN DE PRUEBA». Si no imprime, distingue «no llegó a la cola», «quedó atorado» y «salió con defecto».
 4. Abre una venta de prueba existente y selecciona «Reimprimir copia». Verifica el mismo folio, total y cambio; no debe aparecer una venta adicional. Una impresión manual aprobada no acredita la impresión automática.
 5. Registra fecha, versión desplegada, impresora, resultado y foto de la hoja de calibración. Para evidencia compartida usa la calibración ficticia, no tickets con datos personales.
