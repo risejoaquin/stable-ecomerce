@@ -108,3 +108,24 @@ body[data-page="pos"] .ops-nav{display:grid;grid-template-columns:repeat(4,minma
 .cart-qty-icon{position:relative;width:16px;height:16px}
 .cart-qty-icon::before,.cart-qty-icon.plus::after{content:"";position:absolute;top:50%;left:50%;width:14px;border-top:2px solid currentColor;transform:translate(-50%,-50%)}
 .cart-qty-icon.plus::after{transform:translate(-50%,-50%) rotate(90deg)}
+
+/* Cash reconciliation is separate from the point of sale and thermal output. */
+body[data-page="pos"] .ops-nav{grid-template-columns:repeat(6,minmax(0,1fr))}
+.cash-register .register-header{display:flex;gap:.8rem;justify-content:space-between;align-items:start;flex-wrap:wrap}
+.register-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,8rem),1fr));gap:.55rem;margin:.7rem 0 1rem}
+.register-metric{padding:.55rem .7rem;background:#fffaf3;border:1px solid var(--line);border-radius:.35rem}
+.register-metric dt,.register-preview-label{font-size:.8rem;color:var(--muted);font-weight:650}
+.register-metric dd{margin:.16rem 0 0;font-weight:750;font-variant-numeric:tabular-nums}
+.register-form{max-width:46rem}
+.register-form label input{margin-bottom:0}
+.register-amounts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:.75rem}
+.register-amounts output{display:block;margin-top:.2rem;min-height:2.5rem;padding:.48rem .55rem;background:#fffaf3;border:1px solid var(--line);border-radius:.3rem;font-weight:700;font-variant-numeric:tabular-nums}
+.register-amounts output[data-result="short"]{color:#762818}
+.register-amounts output[data-result="over"]{color:#194725}
+.register-history{margin-top:1.25rem}
+.register-history-list{list-style:none;margin:0;padding:0;display:grid;gap:.65rem}
+.register-history-item{border:1px solid var(--line);padding:.75rem;border-radius:.35rem}
+.register-result{margin:.25rem 0;font-weight:700}
+@media(max-width:775px){body[data-page="pos"] .ops-nav{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:485px){body[data-page="pos"] .ops-nav{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:410px){.register-amounts{grid-template-columns:minmax(0,1fr)}}

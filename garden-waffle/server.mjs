@@ -38,7 +38,7 @@ function googlePickupEmbed(value){
   return u.origin==='https://www.google.com'&&u.pathname==='/maps/embed'&&!u.username&&!u.password&&!u.hash&&u.searchParams.has('pb')&&[...u.searchParams.keys()].every(k=>k==='pb')?u.href:'';
  }catch{return '';}
 }
-export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site='',pickupAddress='',pickupMapEmbed='',fetcher=fetch,zernio={}}){
+export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site='',pickupAddress='',pickupMapEmbed='',fetcher=fetch,zernio={},cashNow=Date.now}){
  const mapEmbed=pickupAddress.trim()?googlePickupEmbed(pickupMapEmbed):'';
  const canStripe=/^(?:sk|rk)_test_/.test(stripeKey)&&/^whsec_/.test(webhookSecret)&&/^https:\/\/[^/]+$/.test(site);
  const igReady=isZernioPilotReady(zernio);
@@ -142,6 +142,19 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
       db.setOrdersOpen(body.ordersOpen);
     }
     return respond(200,{ordersOpen:db.ordersOpen()});
+   }
+   if(m==='GET'&&p==='/api/operators/cash-register'){
+    checkOps(req);
+    const before=new URL(req.url,'http://localhost').searchParams.get('before');
+    return respond(200,db.zTransaction(()=>db.cashRegister.dto(cashNow(),before)));
+   }
+   if(m==='POST'&&['/api/operators/cash-register/open','/api/operators/cash-register/close'].includes(p)){
+    checkOps(req);
+    if(!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type']??''))throw err(415,'Se espera JSON.');
+    const {body}=await jsonBody(req,2048);
+    if(!body||typeof body!=='object'||Array.isArray(body))throw err(400,'Datos del corte no válidos.');
+    const result=db.zTransaction(()=>p.endsWith('/open')?db.cashRegister.open(body,cashNow()):db.cashRegister.close(body,cashNow()));
+    return respond(200,result);
    }
    if(m==='GET'&&p==='/api/operators/cash-summary'){
     checkOps(req);
@@ -274,7 +287,7 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
      if(!pos&&!db.ordersOpen())throw err(409,'La cocina pausó los nuevos pedidos web. Conserva tu carrito.',{code:'store_closed'});
      const order=db.put({request_id:body.requestId,folio:randomUUID(),fingerprint,source,payment:pos?'cash':'unpaid',created:new Date().toISOString(),fulfillment:mode,total_minor:q.total,details});
      db.inventory.capture(order.request_id,order.details.lines);
-     if(pos)db.inventory.settle(order);
+     if(pos){db.inventory.settle(order);db.cashRegister.capture(order.request_id);}
      return order;
     });
     return respond(200,pos?staffOrder(o):{...publicOrder(o),url:await checkout(o)});

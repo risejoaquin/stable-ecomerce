@@ -3,6 +3,7 @@ import {dirname} from 'node:path';
 import {mkdirSync} from 'node:fs';
 import {catalog as baseCatalog} from './domain.mjs';
 import {inventorySchema,makeInventory} from './inventory.mjs';
+import {cashReconciliationSchema,makeCashRegister} from './cash-reconciliation.mjs';
 export function openStore(path){
  if(path!==':memory:')mkdirSync(dirname(path),{recursive:true});
  const db=new DatabaseSync(path);
@@ -16,6 +17,7 @@ export function openStore(path){
 
  );
  ${inventorySchema}
+ ${cashReconciliationSchema}
  CREATE TABLE IF NOT EXISTS gw_menu_options(
   sku TEXT PRIMARY KEY, cents INTEGER NOT NULL CHECK(cents BETWEEN 1 AND 1000000),
   paused INTEGER NOT NULL CHECK(paused IN (0,1)), revision INTEGER NOT NULL
@@ -62,7 +64,7 @@ export function openStore(path){
   return {...p,cents:row?.cents??p.cents,paused,available:paused?0:stock,revision:row?.revision??0};
  });
  return {
-  inventory,catalog,
+  inventory,catalog,cashRegister:makeCashRegister(db),
   saveMenu(id,input){
    const current=catalog().find(p=>p.id===id);
    if(!current)return null;

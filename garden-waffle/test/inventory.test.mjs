@@ -32,7 +32,7 @@ async function fixture(t){
  const ingredient=(id,unit='g')=>auth('/inventory/ingredients',{id,name:'Ingrediente '+id,unit});
  const move=(ingredientId,quantity,{kind='receipt',note='',requestId=randomUUID()}={})=>auth('/inventory/movements',{ingredientId,quantity,kind,note,requestId});
  const recipe=(id,ingredients)=>auth('/inventory/recipes/'+id,{ingredients});
- const purchase=(items,requestId=randomUUID())=>post('/api/checkout',{requestId,items,mode:'pickup',name:'QA inventario'});
+ const purchase=(items,requestId=randomUUID(),extra={})=>post('/api/checkout',{requestId,items,mode:'pickup',name:'QA inventario',...extra});
  const cash=(items,requestId=randomUUID())=>auth('/sales',{requestId,items,cash:50000});
  const fulfill=(folio,status)=>auth('/orders/'+folio+'/fulfillment',{status});
  const retry=folio=>auth('/orders/'+folio+'/inventory/retry',{});
@@ -152,4 +152,41 @@ test('pausar tienda rechaza pedidos web nuevos, sin cerrar caja ni perder pagos 
  assert.equal((await f.status(order.folio)).payment,'paid');
  assert.deepEqual(await (await f.post('/api/operators/shop',{ordersOpen:true},f.operator)).json(),{ordersOpen:true});
  assert.equal((await f.purchase([line()])).status,200);
+});
+
+test('piloto completo: pedido para recoger, domicilio y mostrador comparten recetas sin mezclar efectivo con Stripe',async t=>{
+ const f=await fixture(t);
+ const postCash=(action,body)=>f.post('/api/operators/cash-register/'+action,body,f.operator);
+ const opened=await postCash('open',{requestId:randomUUID(),openingCents:20000});
+ assert.equal(opened.status,200);
+ const shift=(await opened.json()).active;
+ assert.equal((await f.ingredient('harina')).status,200);
+ assert.equal((await f.move('harina',180)).status,200);
+ assert.equal((await f.recipe('fresa',[part('harina',40)])).status,200);
+ assert.equal((await f.recipe('pollo_picante',[part('harina',60)])).status,200);
+ const pickupResponse=await f.purchase([line()],randomUUID(),{expectedUnits:{fresa:9500}});
+ const deliveryResponse=await f.purchase([line('pollo_picante')],randomUUID(),{mode:'delivery',address:'Dirección ficticia de QA',expectedUnits:{pollo_picante:10500}});
+ assert.equal(pickupResponse.status,200);assert.equal(deliveryResponse.status,200);
+ const pickup=await pickupResponse.json(),delivery=await deliveryResponse.json();
+ assert.equal(pickup.total,9500);assert.equal(delivery.total,14500);
+ assert.equal((await f.fulfill(delivery.folio,'preparing')).status,409);
+ await f.paid(pickup,{duplicate:true});await f.paid(delivery,{duplicate:true});
+ const counterId=randomUUID(),counter=await (await f.cash([line()],counterId)).json();
+ assert.equal(counter.details.change,40500);
+ assert.equal((await (await f.cash([line()],counterId)).json()).folio,counter.folio);
+ for(const [order,middle] of [[pickup,'ready_pickup'],[delivery,'out_for_delivery'],[counter,'ready_pickup']]){
+  for(const status of ['preparing',middle,'completed'])assert.equal((await f.fulfill(order.folio,status)).status,200);
+  const tracked=await f.status(order.folio);assert.equal(tracked.fulfillmentStatus,'completed');assert.equal(tracked.address,undefined);assert.equal(tracked.details,undefined);
+ }
+ const inv=await f.inv();assert.equal(inv.ingredients[0].quantity,40);
+ assert.equal(inv.movements.filter(x=>x.kind==='sale').length,3);
+ const totals=await (await fetch(f.base+'/api/operators/cash-summary',{headers:f.operator})).json();
+ assert.equal(totals.totalCents,9500);assert.equal(totals.sales,1);
+ const close={requestId:randomUUID(),shiftId:shift.id,countedCents:29000,expectedCents:29500,note:'Prueba aislada'};
+ for(let n=0;n<2;n++){
+  const response=await postCash('close',close);assert.equal(response.status,200);
+  const report=await response.json();assert.equal(report.active,null);assert.equal(report.history.length,1);
+  assert.equal(report.history[0].differenceCents,-500);assert.equal(report.history[0].salesCents,9500);
+ }
+
 });

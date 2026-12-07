@@ -255,7 +255,7 @@ async function startOperators() {
  const refundLabels={none:'Sin reembolso',partial:'Reembolso parcial',full:'Reembolso total',pending:'Reembolso en proceso',failed:'Reembolso fallido',submitting:'Enviando',requires_action:'Requiere acción',succeeded:'Completado',canceled:'Cancelado'};
  const posCart=new Map(),refundAttempts=new Map(),refundLocks=new Set(),fulfillmentLocks=new Set();
  const kitchenMessage=$('kitchen-message'),inventoryMessage=$('inventory-message');
- const views={pos:'panel-pos',crm:'crm',kitchen:'kitchen',menu:'operator-menu',inventory:'inventory'};
+ const views={pos:'panel-pos',crm:'crm',kitchen:'kitchen',menu:'operator-menu',inventory:'inventory','cash-register':'cash-register'};
  const actions={preparing:'Marcar en preparación',ready_pickup:'Marcar listo para recoger',out_for_delivery:'Marcar en reparto',completed:'Completar entrega'};
  const stockLabels={untracked:'Sin receta',deducted:'Descontado',hold:'Retenido por stock'};
  let currentView='pos',inventory=null,inventoryBusy=false,inventoryTicket=0,recipeDraft=new Map(),recipeProduct='',movementIntent=null;
@@ -263,6 +263,122 @@ async function startOperators() {
  const ol=$('order-detail');
  const shopToggle=$('shop-toggle'),shopStatus=$('shop-status'),cashToday=$('cash-today');
  let shopState=null,shopBusy=false,menuBusy=false;
+ let registerState=null,registerBusy=false,registerReading=false,registerTicket=0,registerIntent=null;
+ const registerMsg=$('cash-register-message'),registerRefresh=$('cash-register-refresh');
+ const registerContent=$('cash-register-content'),registerActive=$('cash-active'),registerOpen=$('cash-open-form'),registerClose=$('cash-close-form');
+ const registerOpening=$('cash-opening'),registerCounted=$('cash-counted'),registerNote=$('cash-close-note'),registerHistory=$('cash-register-history');
+ const registerOpenButton=$('cash-open-submit'),registerCloseButton=$('cash-close-submit');
+ const registerLimit=1_000_000_000;
+ const registerAmount=field=>{
+  const m=/^(\d{1,8})(?:\.(\d{1,2}))?$/.exec(String(field.value).trim());
+  if(!m)return null;
+  const v=Number(m[1])*100+Number((m[2]??'').padEnd(2,'0'));return v<=registerLimit?v:null;
+ };
+ const signedMoney=v=>v===0?money(v):((v<0?'−':'+')+money(Math.abs(v)));
+ const differenceText=v=>v===0?'Sin diferencia · '+money(0):(v<0?'Faltante · ':'Sobrante · ')+signedMoney(v);
+ function cashMetric(label,value){const d=el('div','','register-metric');d.append(el('dt',label),el('dd',value));return d;}
+ function safeRegister(raw){
+  const validShift=s=>s&&typeof s.id==='string'&&typeof s.openedAt==='string'&&[s.openingCents,s.salesCents,s.expectedCents].every(Number.isSafeInteger);
+  if(!raw||!(raw.active===null||validShift(raw.active))||!Array.isArray(raw.history))throw Error('No se pudo leer el corte de caja.');
+  return {...raw,history:raw.history.filter(s=>validShift(s)&&typeof s.closedAt==='string'&&Number.isSafeInteger(s.countedCents)&&Number.isSafeInteger(s.differenceCents))};
+ }
+ function drawRegisterControls(){
+  const shift=registerState?.active,openAmount=registerAmount(registerOpening),counted=registerAmount(registerCounted);
+  const locked=registerBusy||registerReading||!!registerIntent;
+  registerOpening.disabled=locked;registerCounted.disabled=locked;registerNote.disabled=locked;
+  registerRefresh.disabled=registerBusy||registerReading;
+  registerOpenButton.disabled=registerBusy||registerReading||!registerState||!!shift||openAmount===null;
+  registerCloseButton.disabled=registerBusy||registerReading||!shift||counted===null;
+  registerOpenButton.textContent=registerIntent?.action==='open'?'Reintentar apertura':'Abrir turno';
+  registerCloseButton.textContent=registerIntent?.action==='close'?'Reintentar el mismo corte':'Guardar corte y cerrar turno';
+  const d=counted!==null&&shift?counted-shift.expectedCents:null,preview=$('cash-difference');
+  preview.textContent=d===null?'Sin conteo':differenceText(d);
+  preview.setAttribute('data-result',d===null?'neutral':d===0?'match':d<0?'short':'over');
+ }
+ function renderRegister(snapshot){
+  const priorId=registerState?.active?.id,safe=safeRegister(snapshot),newId=safe.active?.id;
+  registerState=safe;
+  if(priorId!==newId){registerCounted.value='';registerNote.value='';}
+  if(registerIntent?.action==='close'&&(safe.history.some(x=>x.id===registerIntent.body.shiftId)||newId!==registerIntent.body.shiftId))registerIntent=null;
+  if(registerIntent?.action==='open'&&safe.active)registerIntent=null;
+  registerContent.hidden=false;registerOpen.hidden=!!safe.active;registerActive.hidden=!safe.active;
+  if(safe.active){
+   const s=safe.active;registerOpening.value='';
+   $('cash-opened-at').textContent='Apertura: '+date(s.openedAt);
+   $('cash-active-metrics').replaceChildren(cashMetric('Fondo inicial',money(s.openingCents)),cashMetric('Ventas en efectivo',money(s.salesCents)),cashMetric('Efectivo esperado',money(s.expectedCents)));
+  }else{
+   $('cash-active-metrics').replaceChildren();$('cash-opened-at').textContent='';
+  }
+  const history=safe.history.slice().sort((a,b)=>b.closedAt.localeCompare(a.closedAt));
+  registerHistory.replaceChildren();
+  if(!history.length)registerHistory.append(el('li','Todavía no hay cierres registrados.','ops-hint'));
+  for(const s of history){
+   const entry=el('li','','register-history-item'),heading=el('strong','Cierre: '+date(s.closedAt)),metrics=el('dl','','register-metrics');
+   metrics.append(cashMetric('Fondo inicial',money(s.openingCents)),cashMetric('Ventas en efectivo',money(s.salesCents)),cashMetric('Esperado',money(s.expectedCents)),cashMetric('Contado',money(s.countedCents)));
+   entry.append(heading,el('p','Apertura: '+date(s.openedAt),'ops-hint'),el('p',differenceText(s.differenceCents),'register-result'),metrics);
+   if(typeof s.note==='string'&&s.note)entry.append(el('p','Nota: '+s.note,'ops-hint'));
+   registerHistory.append(entry);
+  }
+  drawRegisterControls();
+ }
+ function resetRegister(){
+  registerState=null;registerReading=false;registerBusy=false;registerTicket++;registerIntent=null;
+  registerContent.hidden=true;registerOpen.hidden=true;registerActive.hidden=true;registerHistory.replaceChildren();
+  $('cash-active-metrics').replaceChildren();$('cash-opened-at').textContent='';
+  registerOpening.value='';registerCounted.value='';registerNote.value='';registerMsg.textContent='';
+  drawRegisterControls();
+ }
+ async function loadRegister(){
+  if(!active||registerBusy||registerReading)return;
+  const epoch=version,ticket=++registerTicket;registerReading=true;drawRegisterControls();
+  registerMsg.textContent='Consultando el corte…';
+  try{
+   const snapshot=await api('/api/operators/cash-register');
+   if(active&&epoch===version&&ticket===registerTicket){
+    const awaiting=registerIntent;
+    renderRegister(snapshot);
+    registerMsg.textContent=awaiting&&!registerIntent?'El turno ya aparece actualizado.':
+     registerIntent?'Verifica el estado o reintenta el mismo movimiento.':'';
+   }
+  }catch(error){if(ticket===registerTicket)handle(error,registerMsg,epoch);}
+  finally{if(ticket===registerTicket){registerReading=false;drawRegisterControls();}}
+ }
+ async function submitRegister(e,action){
+  e.preventDefault();
+  if(!active||!registerState||registerReading||registerBusy)return;
+  if(registerIntent&&registerIntent.action!==action)return;
+  const shift=registerState.active,value=registerAmount(action==='close'?registerCounted:registerOpening);
+  if(value===null||action==='close'&&!shift||action==='open'&&shift){registerMsg.textContent='Indica un monto válido en pesos y centavos.';return;}
+  if(!registerIntent){
+   const requestId=crypto.randomUUID();
+   registerIntent={action,body:action==='open'?{requestId,openingCents:value}:
+    {requestId,shiftId:shift.id,countedCents:value,expectedCents:shift.expectedCents,note:registerNote.value.trim()}};
+  }
+  const epoch=version,ticket=++registerTicket;registerBusy=true;drawRegisterControls();
+  registerMsg.textContent=action==='open'?'Abriendo el turno…':'Guardando el corte…';
+  let reloadRegister=false,focusAfter=null;
+  try{
+   const snapshot=await api('/api/operators/cash-register/'+action,{body:registerIntent.body});
+   if(!active||epoch!==version||ticket!==registerTicket)return;
+   renderRegister(snapshot);registerIntent=null;
+   registerMsg.textContent=action==='open'?'Turno abierto.':'Corte guardado y turno cerrado.';
+   focusAfter=action==='open'?registerCounted:registerRefresh;
+  }catch(error){
+   if(epoch!==version||ticket!==registerTicket)return;
+   if(error.status&&error.status<500&&error.status!==429){registerIntent=null;reloadRegister=error.status===409;}
+   handle(error,registerMsg,epoch);
+   if(registerIntent)registerMsg.textContent='No se confirmó el movimiento. Actualiza el corte o reintenta el mismo registro.';
+  }finally{
+   if(ticket===registerTicket){
+    registerBusy=false;drawRegisterControls();focusAfter?.focus();
+    if(reloadRegister){const conflict=registerMsg.textContent;void loadRegister().then(()=>{if(active&&epoch===version&&!registerMsg.textContent)registerMsg.textContent=conflict;});}
+   }
+  }
+ }
+ registerRefresh.addEventListener('click',loadRegister);
+ registerOpen.addEventListener('submit',e=>submitRegister(e,'open'));
+ registerClose.addEventListener('submit',e=>submitRegister(e,'close'));
+ registerOpening.addEventListener('input',drawRegisterControls);registerCounted.addEventListener('input',drawRegisterControls);
  const menuList=$('operator-menu-list'),menuMessage=$('operator-menu-message'),menuReload=$('operator-menu-refresh');
  function showMenu(rows){
   if(!Array.isArray(rows))throw Error('No se pudo leer el menú.');
@@ -327,6 +443,7 @@ async function startOperators() {
   active=next;version++;
   login.hidden=next;panel.hidden=!next;authMessage.textContent=message;authMessage.hidden=!message;
   if(!next){
+   resetRegister();
    menuList.replaceChildren();menuMessage.textContent='';
    shopState=null;shopToggle.hidden=true;shopStatus.textContent='';if(cashToday){cashToday.hidden=true;cashToday.textContent='';}
    inventory=null;inventoryTicket++;inventoryBusy=false;inventoryControls(false);recipeDraft.clear();recipeProduct='';movementIntent=null;$('inventory-content').hidden=true;
@@ -346,6 +463,7 @@ async function startOperators() {
  function switchView(view){
   currentView=view;
   for(const [name,id] of Object.entries(views)){$(id).hidden=name!==view;$('view-'+name).setAttribute('aria-pressed',String(name===view));}
+  if(active&&view==='cash-register')void loadRegister();
   if(active&&view==='menu')void loadOperatorMenu();
   if(active&&view==='inventory'&&!inventory)void refreshInventory();
  }
