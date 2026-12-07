@@ -278,6 +278,10 @@ async function startOperators() {
   if(details.delivery)ol.append(row('Envío',money(details.delivery)));
   ol.append(row('Total',money(order.total)));
   if(order.source==='pos')ol.append(button('Ver ticket de esta venta',()=>{showTicket(order,{reprint:true});$('ticket').tabIndex=-1;$('ticket').focus();}));
+  else if(order.payment==='paid'&&!['full','pending'].includes(order.refundStatus)&&details.lines?.length)ol.append(button('Imprimir comanda de cocina',()=>{
+   const rows=[el('h3','Garden Waffle'),el('p','COMANDA DE PRUEBA · NO PREPARAR'),el('p','Folio: '+short(order.folio)),el('p',order.fulfillment==='delivery'?'ENTREGA A DOMICILIO':'RECOGER'),...details.lines.map(l=>row(l.name,'× '+l.quantity))];
+   printThermal(rows);
+  }));
   if(order.source==='web'&&Number.isSafeInteger(order.refundedCents)) {
    ol.append(row('Monto reembolsado',money(order.refundedCents)));
    if(Number.isSafeInteger(order.refundableCents))ol.append(row('Disponible para reembolso',money(order.refundableCents)));

@@ -124,7 +124,7 @@ test('Tienda: muestra las dos opciones, enlaza solo la dirección configurada y 
 
 test('Caja: envía solo la siguiente etapa y no ofrece cambios para pedidos sin pago o reembolsados',async()=>{
  const folio='0ca84395-2222-4000-8888-0123456789ab',withoutPay='bc123456-2222-4000-8888-0123456789ab',refunded='ca123456-2222-4000-8888-0123456789ab',statuses=[];
- let order={folio,payment:'paid',fulfillmentStatus:'received',fulfillment:'pickup',source:'web',details:{},total:9500,created:'2026-12-07T08:00:00Z'};
+ let order={folio,payment:'paid',fulfillmentStatus:'received',fulfillment:'pickup',source:'web',details:{lines:[{name:'Fresa y crema',quantity:1,unit:9500}]},total:9500,created:'2026-12-07T08:00:00Z'};
  const page=await pilotPage('pos','',(path,options)=>{
   if(path==='/api/catalog')return {catalog,stripe:true};
   if(path==='/api/operators/session')return {authenticated:true};
@@ -139,9 +139,12 @@ test('Caja: envía solo la siguiente etapa y no ofrece cambios para pedidos sin 
  const buttonWith=text=>detail.find(node=>node.tagName==='button'&&node.textContent===text);
  await all.find(n=>n['aria-label']==='Ver pedido BC123456').fire('click');
  assert.equal(buttonWith('Marcar en preparación'),undefined);
+ assert.equal(buttonWith('Imprimir comanda de cocina'),undefined);
  await all.find(n=>n['aria-label']==='Ver pedido CA123456').fire('click');
  assert.equal(buttonWith('Marcar en preparación'),undefined);
+ assert.equal(buttonWith('Imprimir comanda de cocina'),undefined);
  await all.find(n=>n['aria-label']==='Ver pedido 0CA84395').fire('click');
+ assert.ok(buttonWith('Imprimir comanda de cocina'));
  await buttonWith('Marcar en preparación').fire('click');
  await buttonWith('Marcar listo para recoger').fire('click');
  await buttonWith('Completar entrega').fire('click');
