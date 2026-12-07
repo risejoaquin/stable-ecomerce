@@ -26,9 +26,11 @@ test('POS: calibración y reimpresión solo abren el diálogo y conservan folio 
  const get=id=>tree.get(id);
  const document={body:{dataset:{page:'pos'}},getElementById:get,createElement:tag=>new Element(tag)};
  const folio='0ca84395-2222-4000-8888-0123456789ab',orders=[],requests=[],sheets=[],events=new Map();
+ let printerUnavailable=false;
  const window={addEventListener:(type,handler)=>events.set(type,handler),print(){
   const receipt=get('print-receipt');
   assert.equal(receipt.hidden,false);
+  if(printerUnavailable)throw new Error('Diálogo no disponible');
   sheets.push(receipt.text());
   events.get('afterprint')?.();
  }};
@@ -54,6 +56,16 @@ test('POS: calibración y reimpresión solo abren el diálogo y conservan folio 
 
  await get('print-calibration').fire('click');
  assert.match(sheets[0].join(' '),/SIN VENTA/);
+ assert.ok(sheets[0].includes('|123456789012345678901234567890|'));
+ assert.ok(sheets[0].includes('Canción · Café'));
+ assert.ok(sheets[0].includes('Waffle de pollo con miel picante × 2'));
+ assert.ok(sheets[0].includes('$210.50'));
+ assert.ok(sheets[0].includes('FIN DE PRUEBA'));
+ printerUnavailable=true;
+ await get('print-calibration').fire('click');
+ assert.match(get('print-status').textContent,/No se abrió el diálogo/);
+ printerUnavailable=false;
+ assert.equal(sheets.length,1);
  assert.equal(requests.filter(([,m])=>m==='POST').length,0);
  assert.equal(get('print-receipt').hidden,true);
  assert.equal(get('print-receipt').children.length,0);

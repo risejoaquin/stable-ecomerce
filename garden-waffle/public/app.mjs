@@ -808,7 +808,7 @@ async function startOperators() {
  });
  $('print-calibration').addEventListener('click',()=>{
   if(!active)return;
-  printThermal([el('h3','Garden Waffle'),el('p','PRUEBA POS-58 · SIN VENTA'),el('p','Límite de 32 caracteres:'),el('p','|123456789012345678901234567890|','thermal-ruler'),row('Acentos','Canción · Café'),el('p','FIN DE PRUEBA')]);
+  printThermal([el('h3','Garden Waffle'),el('p','PRUEBA POS-58 · SIN VENTA'),el('p','Límite de 32 caracteres:'),el('p','|123456789012345678901234567890|','thermal-ruler'),row('Acentos','Canción · Café'),row('Waffle de pollo con miel picante × 2',money(21000)),row('Importe de muestra',money(21050)),el('p','FIN DE PRUEBA')]);
  });
  $('add-pos').addEventListener('click',()=>{
   const n=Number($('pos-qty').value);
