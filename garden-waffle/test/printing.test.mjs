@@ -442,3 +442,30 @@ test('Cocina reanuda al volver a la pestaña, conserva la cola sin red y limpia 
  assert.equal(checks,4);assert.equal(timers.size,0);assert.equal(f.get('operator-panel').hidden,true);
  assert.doesNotMatch(f.get('kitchen-list').text().join(' '),/Fresa y crema/);
 });
+
+test('Caja: ante una confirmación interrumpida reintenta la misma venta antes de permitir cambios',async()=>{
+ const attempts=[],folio=randomUUID();
+ const p=await pilotPage('pos','',(path,options)=>{
+  if(path==='/api/catalog')return {catalog,stripe:false};
+  if(path==='/api/operators/orders')return {orders:[]};
+  if(path==='/api/operators/sales'){
+   attempts.push(JSON.parse(options.body));
+   if(attempts.length===1)throw Error('Conexión perdida tras guardar');
+   return {folio,source:'pos',payment:'cash',fulfillment:'pickup',created:'2026-12-07T08:00:00Z',total:9500,details:{lines:[{name:'Fresa y crema',quantity:1,unit:9500}],cash:10000,change:500}};
+  }
+  return {authenticated:true};
+ });
+ p.get('pos-item').value='fresa';p.get('pos-qty').value='1';await p.get('add-pos').fire('click');
+ p.get('cash').value='100';await p.get('cash').fire('input');
+ await p.get('cashier').fire('submit');
+ assert.equal(p.get('save-sale').textContent,'Reintentar la misma venta');
+ assert.equal(p.get('save-sale').disabled,false);
+ assert.equal(p.get('cash').disabled,true);
+ assert.equal(p.get('add-pos').disabled,true);
+ p.get('cash').value='200';await p.get('cash').fire('input');await p.get('add-pos').fire('click');
+ await p.get('cashier').fire('submit');
+ assert.deepEqual(attempts[0],attempts[1]);
+ assert.equal(attempts[1].cash,10000);
+ assert.equal(p.get('cash').disabled,false);
+ assert.match(p.get('ticket').text().join(' '),new RegExp(folio.slice(0,8).toUpperCase()));
+});

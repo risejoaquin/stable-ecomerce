@@ -280,7 +280,7 @@ async function startOperators() {
  const actions={preparing:'Marcar en preparación',ready_pickup:'Marcar listo para recoger',out_for_delivery:'Marcar en reparto',completed:'Completar entrega'};
  const stockLabels={untracked:'Sin receta',deducted:'Descontado',hold:'Retenido por stock'};
  let kitchenTick=null,currentView='pos',inventory=null,inventoryBusy=false,inventoryTicket=0,recipeDraft=new Map(),recipeProduct='',movementIntent=null;
- let posKey=null,orders=[],selected=null,loading=false,active=false,savePending=false,version=0,orderRevision=0;
+ let posRetry=null,orders=[],selected=null,loading=false,active=false,savePending=false,version=0,orderRevision=0;
  const ol=$('order-detail');
  const shopToggle=$('shop-toggle'),shopStatus=$('shop-status'),cashToday=$('cash-today');
  let shopState=null,shopBusy=false,menuBusy=false;
@@ -471,7 +471,7 @@ async function startOperators() {
    for(const id of ['stock-list','recipe-lines','movement-list','movement-ingredient','recipe-ingredient','recipe-product'])$(id).replaceChildren();
    for(const id of ['ingredient-name','movement-note','movement-quantity','recipe-quantity'])$(id).value='';
    $('recipe-availability').textContent='';inventoryMessage.textContent='';kitchenMessage.textContent='';switchView('pos');
-   $('key').value='';orders=[];selected=null;posCart.clear();posKey=null;refundAttempts.clear();renderOrders();renderSale();
+   $('key').value='';orders=[];selected=null;posCart.clear();posRetry=null;refundAttempts.clear();renderOrders();renderSale();
    $('ticket').hidden=true;$('ticket').replaceChildren();$('print-receipt').replaceChildren();$('print-receipt').hidden=true;$('print-status').textContent='';cash.value='';
    posMessage.textContent='';crmMessage.textContent='';
   }
@@ -533,31 +533,33 @@ async function startOperators() {
   list.append(grid);
  }
  function saleTotal(){
-  return [...posCart].reduce((sum,[id,n])=>sum+(products.find(x=>x.id===id)?.cents??0)*n,0);
+  return [...posCart].reduce((sum,[id,n])=>sum+(posRetry?.expectedUnits[id]??products.find(x=>x.id===id)?.cents??0)*n,0);
  }
  function renderSale(){
-  const lines=$('pos-lines'),total=saleTotal(),received=cents(cash.value);lines.replaceChildren();
+  const lines=$('pos-lines'),total=saleTotal(),received=posRetry?.cash??cents(cash.value),locked=savePending||!!posRetry;lines.replaceChildren();
   if(!posCart.size)lines.append(el('p','Agrega productos a la venta.'));
   for(const [id,qty] of posCart){
    const p=products.find(x=>x.id===id);if(!p)continue;
-   const r=row(p.name+' × '+qty,money(p.cents*qty)),group=el('div','','sale-qty');
+   const r=row(p.name+' × '+qty,money((posRetry?.expectedUnits[id]??p.cents)*qty)),group=el('div','','sale-qty');
    const plus=button('+',()=>changePosQty(id,1)),minus=button('−',()=>changePosQty(id,-1));
    plus.setAttribute('aria-label','Aumentar '+p.name);minus.setAttribute('aria-label','Reducir '+p.name);
-   plus.disabled=savePending||qty>=productLimit(p);minus.disabled=savePending;
+   plus.disabled=locked||qty>=productLimit(p);minus.disabled=locked;
    group.append(minus,plus);r.append(group);lines.append(r);
   }
   $('pos-total').replaceChildren(row('Total',money(total)),...(received!==null&&received>=total&&total>0?[row('Cambio estimado',money(received-total))]:[]));
-  save.disabled=savePending||!posCart.size||received===null||received<total||received>10000000||basketAboveAvailability(posCart);
-  for(const id of ['pos-item','pos-qty','cash','add-pos'])$(id).disabled=savePending;
-  $('add-pos').disabled=savePending||!$('pos-item').value;
+  save.disabled=savePending||(!posRetry&&(!posCart.size||received===null||received<total||received>10000000||basketAboveAvailability(posCart)));
+  save.textContent=savePending?'Guardando venta…':posRetry?'Reintentar la misma venta':'Registrar venta de prueba';
+  for(const id of ['pos-item','pos-qty','cash','add-pos'])$(id).disabled=locked;
+  $('add-pos').disabled=locked||!$('pos-item').value;
  }
  function changePosQty(id,delta){
+  if(savePending||posRetry)return false;
   const sku=products.find(p=>p.id===id),quantity=(posCart.get(id)??0)+delta;
   if(!sku||!Number.isSafeInteger(delta)||delta===0||delta>0&&quantity>productLimit(sku)){
    posMessage.textContent='Cantidad no disponible para este producto.';return false;
   }
   if(quantity<1)posCart.delete(id);else posCart.set(id,quantity);
-  posKey=null;posMessage.textContent='';renderSale();return true;
+  posMessage.textContent='';renderSale();return true;
  }
  function shownOrders(){
   const search=$('crm-search').value.trim().toLocaleLowerCase('es-MX'),source=$('crm-source').value,payment=$('crm-pay').value,stage=$('crm-stage').value;
@@ -850,19 +852,26 @@ async function startOperators() {
   if(changePosQty($('pos-item').value,n))$('pos-qty').value=1;
  });
  $('pos-item').addEventListener('input',renderSale);
- cash.addEventListener('input',()=>{posKey=null;renderSale();});
+ cash.addEventListener('input',renderSale);
  cashier.addEventListener('submit',async e=>{
   e.preventDefault();if(!active||save.disabled)return;const epoch=version,received=cents(cash.value);
   const items=[...posCart].map(([id,quantity])=>({id,quantity}));
-  posKey??=crypto.randomUUID();savePending=true;renderSale();
+  posRetry??={requestId:crypto.randomUUID(),items,cash:received,expectedUnits:expectedUnits(items)};savePending=true;renderSale();
   try {
-   const order=await api('/api/operators/sales',{body:{requestId:posKey,items,cash:received,expectedUnits:expectedUnits(items)}});
+   const order=await api('/api/operators/sales',{body:posRetry});
    if(epoch!==version)return;
-   posKey=null;posCart.clear();cash.value='';posMessage.textContent='Venta guardada · '+short(order.folio)+'.';showTicket(order);void refresh();
+   posRetry=null;posCart.clear();cash.value='';posMessage.textContent='Venta guardada · '+short(order.folio)+'.';showTicket(order);void refresh();
    if(inventory)void refreshInventory();
    else if(products.some(p=>Number.isSafeInteger(p.available))){try{const snapshot=await api('/api/catalog');if(epoch===version){products=snapshot.catalog;paintCatalog();}}catch{}}
   }catch(error){
-   handle(error,posMessage,epoch);
+   if(epoch!==version)return;
+   if(!error.status||error.status>=500||error.status===429){
+    posMessage.textContent=error.status===429?'Espera un minuto y reintenta la misma venta.':'No se pudo confirmar la venta. Reintenta la misma venta sin registrarla de nuevo.';
+    return;
+   }
+   posRetry=null;
+   if(error.status===401){setSession(false,'La sesión expiró. Al volver a entrar, revisa Pedidos antes de registrar otra vez.');$('key').focus();}
+   else handle(error,posMessage,epoch);
    if(['inventory_unavailable','menu_price_changed'].includes(error.code)&&active&&epoch===version){
     try{const snapshot=await api('/api/catalog');if(active&&epoch===version){products=snapshot.catalog;paintCatalog();}}catch{}
    }
