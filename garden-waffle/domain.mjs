@@ -1,0 +1,27 @@
+// Minor-unit arithmetic and request-key pattern adapted from the
+// Stable E-Commerce POS domain (src/hooks/usePosCart.ts, main 37ba8bb).
+export const toMinorUnits = amount => Math.round(amount * 100);
+export const fromMinorUnits = cents => cents / 100;
+export const formatCurrency = amount => new Intl.NumberFormat('es-MX',{style:'currency',currency:'MXN'}).format(amount);
+export const DELIVERY_MINOR=4000;
+export const catalog=Object.freeze([
+ Object.freeze({id:'fresa',name:'Fresa y crema',tag:'Frutal',description:'Waffle con fresas y crema suave.',cents:9500,color:'berry'}),
+ Object.freeze({id:'chocolate',name:'Chocolate',tag:'Clásico',description:'Waffle con cobertura de chocolate.',cents:10500,color:'cocoa'})
+]);
+export function validRequestId(value){return typeof value==='string'&&/^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i.test(value);}
+export function quote(items,mode){
+ if(!['pickup','delivery'].includes(mode))throw new Error('Selecciona recogida o entrega.');
+ if(!Array.isArray(items)||items.length<1||items.length>10)throw new Error('Agrega un producto.');
+ const counts=new Map;
+ for(const item of items){
+  if(!item||!Number.isInteger(item.quantity)||item.quantity<1||!catalog.some(x=>x.id===item.id))throw new Error('Producto o cantidad inválidos.');
+  const qty=(counts.get(item.id)??0)+item.quantity;if(qty>10)throw new Error('Máximo 10 por producto.');
+  counts.set(item.id,qty);
+ }
+ const lines=Array.from(counts).sort(([a],[b])=>a.localeCompare(b)).map(([id,quantity])=>{
+  const p=catalog.find(x=>x.id===id);
+  return {id,name:p.name,unit:p.cents,quantity};
+ });
+ const subtotal=lines.reduce((n,l)=>n+l.unit*l.quantity,0),delivery=mode==='delivery'?DELIVERY_MINOR:0;
+ return {lines,subtotal,delivery,total:subtotal+delivery};
+}

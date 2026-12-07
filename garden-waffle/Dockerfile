@@ -1,0 +1,8 @@
+FROM node:24-bookworm-slim
+WORKDIR /app
+ENV NODE_ENV=production
+COPY --chown=node:node package.json *.mjs ./
+COPY --chown=node:node public public
+RUN mkdir -p /app/data && chown node:node /app/data
+USER node
+CMD ["node","server.mjs"]
