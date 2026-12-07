@@ -7,14 +7,15 @@ dialog::backdrop{background:#26170ab0}#close-detail{display:block;margin:0 0 .75
 #print-receipt{display:none}
 @page{size:auto;margin:0}
 @media print{
+ @page{margin:0}
  html,body{margin:0!important;padding:0!important;background:#fff!important}
  body>*{display:none!important}
- body>#print-receipt:not([hidden]){display:block!important;width:48mm;margin:0 0 0 2mm;padding:1mm 0;color:#000;font:9pt/1.25 Arial,sans-serif;break-inside:avoid;overflow:visible}
+ body>#print-receipt:not([hidden]){display:block!important;width:42mm;max-width:calc(100% - 2mm);margin:0 0 0 1mm;padding:2mm 0;color:#000;font:9pt/1.25 Arial,sans-serif;break-inside:avoid;overflow:visible}
  #print-receipt h3{font:bold 11pt/1.2 Arial;margin:0 0 2mm}
  #print-receipt p{color:#000;margin:.6mm 0}
  #print-receipt .row{padding:1mm 0;border-bottom:1px dotted #333;gap:1mm;break-inside:avoid}
  #print-receipt .row>span{min-width:0;overflow-wrap:anywhere}
- #print-receipt .row>strong{flex:none;white-space:nowrap}
+ #print-receipt .row>strong{flex:none;white-space:nowrap;font-variant-numeric:tabular-nums}
  #print-receipt .thermal-ruler{white-space:pre;font:8pt/1.2 monospace}
 }
 [hidden]{display:none!important}
