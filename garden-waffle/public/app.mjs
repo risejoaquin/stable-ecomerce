@@ -9,6 +9,23 @@ async function api(path,{body}={}){
  return data;
 }
 const cart=new Map(),b=$('checkout'),msg=$('web-message');
+const isStore=document.body.dataset.page==='store',cartStorage='gw-cart-v1';
+function saveCart(){if(!isStore)return;try{sessionStorage.setItem(cartStorage,JSON.stringify({items:[...cart],mode:$('mode').value}));}catch{}}
+function loadCart(){if(!isStore)return;try{const saved=JSON.parse(sessionStorage.getItem(cartStorage));
+ if(['pickup','delivery'].includes(saved?.mode))$('mode').value=saved.mode;
+ if(Array.isArray(saved?.items))for(const line of saved.items){if(!Array.isArray(line)||line.length!==2)continue;const [id,n]=line;if(products.some(p=>p.id===id)&&Number.isInteger(n)&&n>0&&n<=10)cart.set(id,n);}
+}catch{}}
+async function checkReturnedPayment(folio){
+ for(let attempt=0;attempt<10;attempt++){
+  try{
+   const order=await api('/api/status/'+encodeURIComponent(folio));
+   if(order.payment==='paid'){cart.clear();saveCart();render();msg.textContent='Pago de prueba confirmado. Folio: '+order.folio;return;}
+   msg.textContent='Pedido registrado. Esperando la confirmación de Stripe…';
+  }catch(error){if(error.status===404){msg.textContent=error.message;return;}msg.textContent='No se pudo consultar el pago. Reintentando…';}
+  if(attempt<9)await new Promise(resolve=>setTimeout(resolve,1500));
+ }
+ msg.textContent='La confirmación aún no está disponible. Conserva este folio y actualiza más tarde: '+folio;
+}
 let products=[],stripe=false,webKey=null;
 function button(label,fn){const e=el('button',label,'btn');e.type='button';e.addEventListener('click',fn);return e;}
 function illustration(color){
@@ -28,7 +45,7 @@ function showTicket(order){
  t.hidden=false;t.replaceChildren(...rows,button('Imprimir ticket',()=>{const receipt=$('print-receipt');receipt.replaceChildren(...rows.map(x=>x.cloneNode(true)));receipt.hidden=false;window.print();}));
 }
 window.addEventListener('afterprint',()=>{$('print-receipt').hidden=true;});
-function adjust(id,offset){const n=Math.min(10,(cart.get(id)??0)+offset);if(n<=0)cart.delete(id);else cart.set(id,n);webKey=null;render();}
+function adjust(id,offset){const n=Math.min(10,(cart.get(id)??0)+offset);if(n<=0)cart.delete(id);else cart.set(id,n);webKey=null;saveCart();render();}
 function row(left,right){const d=el('div','','row');d.append(el('span',left),el('strong',right));return d;}
 function render(){
  const out=$('lines');out.replaceChildren();
@@ -48,13 +65,14 @@ try{
   c.append(illustration(p.color),el('p',p.tag,'meta'),el('h3','Waffle de '+p.name.toLowerCase()),el('p',p.description),el('strong',money(p.cents)),el('br'),button('Agregar al carrito',()=>adjust(p.id,1)),button('Ver detalle',()=>detail(p)));
   $('products').append(c);const op=el('option',p.name+' · '+money(p.cents));op.value=p.id;$('pos-item').append(op);
  }
+ loadCart();
  if(!stripe)msg.textContent='Stripe de prueba aún no está conectado. Puedes probar el menú y el carrito.';
  const q=new URLSearchParams(location.search);
- if(q.has('pedido')){const order=await api('/api/status/'+encodeURIComponent(q.get('pedido')));msg.textContent=order.payment==='paid'?'Pago de prueba confirmado. Folio: '+order.folio:'Pedido registrado. Aún no llega la confirmación de Stripe.';location.hash='carrito';}
- if(q.has('cancelado'))msg.textContent='Pago cancelado. No se confirmó ningún cobro.';
+ if(isStore&&q.has('pedido')){location.hash='carrito';void checkReturnedPayment(q.get('pedido'));}
+ else if(isStore&&q.has('cancelado')){msg.textContent='Pago cancelado. Tus productos siguen en el carrito.';location.hash='carrito';}
 }catch(e){msg.textContent=e.message;}
 render();
-$('order').addEventListener('input',()=>{webKey=null;render();});
+$('order').addEventListener('input',()=>{webKey=null;saveCart();render();});
 $('order').addEventListener('submit',async e=>{
  e.preventDefault();b.disabled=true;
  try{
@@ -64,15 +82,15 @@ $('order').addEventListener('submit',async e=>{
  }catch(ex){msg.textContent=ex.message;render();}
 });
 
-if(document.body.dataset.page==='pos')startOperators();
+if(!isStore){document.title='Garden Waffle · Caja y pedidos';void startOperators();}
 
 async function startOperators() {
  const login=$('operator-login'),panel=$('operator-panel'),authMessage=$('auth-message'),cashier=$('cashier');
  const posMessage=$('pos-message'),crmMessage=$('crm-message'),cash=$('cash'),save=$('save-sale'),reload=$('recent');
  const labels={web:'Web',pos:'Caja',instagram:'Instagram'},payments={paid:'Pagado',unpaid:'Pendiente',cash:'Efectivo',refunded:'Reembolsado'};
  const refundLabels={none:'Sin reembolso',partial:'Reembolso parcial',full:'Reembolso total',pending:'Reembolso en proceso',failed:'Reembolso fallido',submitting:'Enviando',requires_action:'Requiere acción',succeeded:'Completado',canceled:'Cancelado'};
- const posCart=new Map(),refundAttempts=new Map();
- let posKey=null,orders=[],selected=null,loading=false,active=false,savePending=false,version=0;
+ const posCart=new Map(),refundAttempts=new Map(),refundLocks=new Set();
+ let posKey=null,orders=[],selected=null,loading=false,active=false,savePending=false,version=0,orderRevision=0;
  const ol=$('order-detail');
  const date=v=>new Date(v).toLocaleString('es-MX',{timeZone:'America/Hermosillo',dateStyle:'medium',timeStyle:'short'});
  const short=v=>v.slice(0,8).toUpperCase();
@@ -143,47 +161,74 @@ async function startOperators() {
   if(order.source==='web'&&Number.isSafeInteger(order.refundedCents)) {
    ol.append(row('Monto reembolsado',money(order.refundedCents)));
    if(Number.isSafeInteger(order.refundableCents))ol.append(row('Disponible para reembolso',money(order.refundableCents)));
-   for(const r of order.refunds??[])ol.append(row('Reembolso · '+(refundLabels[r.status]??r.status),money(r.amountCents)));
-   if(order.payment==='paid'&&order.refundableCents>0&&order.refundStatus!=='pending')addRefundForm(order);
+   const history=order.refunds??[];
+   for(const r of history)ol.append(row('Reembolso · '+(refundLabels[r.status]??r.status),money(r.amountCents)));
+   if(order.payment==='paid'){
+    const sync=button('Cotejar con Stripe',()=>void syncRefunds(order,sync));sync.className='outline';ol.append(sync);
+    let attempt=refundAttempts.get(order.folio);
+    if(attempt&&history.some(r=>r.id===attempt.requestId&&r.status!=='submitting')) {refundAttempts.delete(order.folio);attempt=null;}
+    const held=history.find(r=>r.status==='submitting'&&(r.requestedAmountCents===null||Number.isSafeInteger(r.requestedAmountCents)));
+    if(!attempt&&held)attempt={requestId:held.id,value:held.requestedAmountCents,effective:held.amountCents};
+    if(attempt||order.refundableCents>0&&order.refundStatus!=='pending')addRefundForm(order,attempt);
+   }
   }
   ol.append(close);
  }
- function addRefundForm(order) {
+ function showOrderUpdate(order) {
+  const index=orders.findIndex(x=>x.folio===order?.folio);
+  if(index>=0){orders[index]=order;orderRevision++;}
+ }
+ async function syncRefunds(order,control) {
+  const epoch=version;control.disabled=true;
+  try {
+   const result=await api('/api/operators/orders/'+encodeURIComponent(order.folio)+'/refunds/sync',{body:{}});
+   if(epoch!==version)return;
+   showOrderUpdate(result.order);renderOrders();crmMessage.textContent='Estado cotejado con Stripe.';
+  }catch(error){handle(error,crmMessage,epoch);}
+  finally{control.disabled=false;}
+ }
+ function addRefundForm(order,attempt) {
   const form=el('form','','refund-form'),heading=el('h4','Reembolso Stripe · solo pruebas');
   const label=el('label','Monto a reembolsar (MXN)'),amount=el('input');
-  amount.type='number';amount.min='.01';amount.max=(order.refundableCents/100).toFixed(2);amount.step='.01';
+  amount.type='number';amount.min='.01';amount.max=((attempt?.effective??order.refundableCents)/100).toFixed(2);amount.step='.01';
   amount.placeholder='Vacío = saldo total';amount.autocomplete='off';label.append(amount);
-  const submit=el('button','Solicitar reembolso de prueba','btn'),status=el('p','','message');
-  submit.type='submit';status.setAttribute('role','status');form.append(heading,label,submit,status);ol.append(form);
+  if(attempt){amount.value=(attempt.effective/100).toFixed(2);amount.disabled=true;}
+  const submit=el('button',attempt?'Reintentar el mismo reembolso':'Solicitar reembolso de prueba','btn'),status=el('p','','message');
+  submit.type='submit';submit.disabled=refundLocks.has(order.folio);status.setAttribute('role','status');form.append(heading,label,submit,status);ol.append(form);
   form.addEventListener('submit',async e=>{
    e.preventDefault();
-   const value=amount.value===''?null:cents(amount.value),effective=value??order.refundableCents;
-   if(effective<=0||effective>order.refundableCents||(amount.value!==''&&value===null)){status.textContent='El monto no es válido.';return;}
-   const key=order.folio+':'+(value??'total'),epoch=version;
-   let requestId=refundAttempts.get(key);
-   if(!requestId){
+   if(refundLocks.has(order.folio))return;
+   const epoch=version;
+   let intent=attempt??refundAttempts.get(order.folio);
+   if(!intent){
+    const value=amount.value===''?null:cents(amount.value),effective=value??order.refundableCents;
+    if(effective<=0||effective>order.refundableCents||(amount.value!==''&&value===null)){status.textContent='El monto no es válido.';return;}
     if(!window.confirm('Solicitar un reembolso de prueba por '+money(effective)+' para este pedido. ¿Continuar?'))return;
-    requestId=crypto.randomUUID();refundAttempts.set(key,requestId);
+    intent={requestId:crypto.randomUUID(),value,effective};refundAttempts.set(order.folio,intent);
    }
-   submit.disabled=true;
+   refundLocks.add(order.folio);submit.disabled=true;amount.disabled=true;
    try {
-    const result=await api('/api/operators/orders/'+encodeURIComponent(order.folio)+'/refunds',{body:{requestId,...(value===null?{}:{amountCents:value})}});
+    const result=await api('/api/operators/orders/'+encodeURIComponent(order.folio)+'/refunds',{body:{requestId:intent.requestId,...(intent.value===null?{}:{amountCents:intent.value})}});
     if(epoch!==version)return;
-    refundAttempts.delete(key);
-    const i=orders.findIndex(x=>x.folio===result.order?.folio);if(i>=0)orders[i]=result.order;
-    renderOrders();crmMessage.textContent='Reembolso de prueba: '+(refundLabels[result.refund?.status]??'registrado')+'.';
+    refundAttempts.delete(order.folio);
+    showOrderUpdate(result.order);
+    crmMessage.textContent='Reembolso de prueba: '+(refundLabels[result.refund?.status]??'registrado')+'.';
    }catch(error){
-    handle(error,status,epoch);
-    if(error.status&&error.status<500&&error.status!==429)refundAttempts.delete(key);
-   }finally{submit.disabled=false;}
+    if(epoch!==version)return;
+    if(error.status&&error.status<500&&error.status!==429)refundAttempts.delete(order.folio);
+    handle(error,crmMessage,epoch);
+   }finally{
+    refundLocks.delete(order.folio);
+    if(epoch===version)renderOrders();
+   }
   });
  }
  async function refresh() {
   if(!active||loading)return;
-  const epoch=version;loading=true;reload.disabled=true;
+  const epoch=version,revision=orderRevision;loading=true;reload.disabled=true;
   try {
    const data=await api('/api/operators/orders');
-   if(epoch!==version)return;
+   if(epoch!==version||revision!==orderRevision)return;
    orders=data.orders;renderOrders();
    crmMessage.textContent=orders.length?'Pedidos cargados: '+orders.length+'.':'Aún no hay pedidos.';
   }catch(error){handle(error,crmMessage,epoch);}

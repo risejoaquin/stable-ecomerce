@@ -4,7 +4,7 @@ const terminal=new Set(['failed','canceled','succeeded']);
 const stripeId=(x,prefix)=>typeof x==='string'&&new RegExp('^'+prefix+'[A-Za-z0-9_]+$').test(x);
 const err=(status,message)=>Object.assign(new Error(message),{status});
 const api='https://api.stripe.com/v1/';
-const view=r=>({id:r.id,providerId:r.provider_id,status:r.status,amountCents:r.amount_minor,created:r.created});
+const view=r=>({id:r.id,providerId:r.provider_id,status:r.status,amountCents:r.amount_minor,requestedAmountCents:r.requested_minor,created:r.created});
 const MAX_RETRY_MS=23*3600*1000;
 export function makeStripeRefunds({db,stripeKey,fetcher}){
  function summary(o){
