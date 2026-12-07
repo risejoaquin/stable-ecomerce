@@ -150,6 +150,8 @@ test('pausar tienda rechaza pedidos web nuevos, sin cerrar caja ni perder pagos 
  assert.equal((await f.cash([line()])).status,200);
  await f.paid(order,{duplicate:true});
  assert.equal((await f.status(order.folio)).payment,'paid');
+ assert.equal((await f.fulfill(order.folio,'preparing')).status,200);
+ assert.equal((await f.status(order.folio)).fulfillmentStatus,'preparing');
  assert.deepEqual(await (await f.post('/api/operators/shop',{ordersOpen:true},f.operator)).json(),{ordersOpen:true});
  assert.equal((await f.purchase([line()])).status,200);
 });

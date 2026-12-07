@@ -435,7 +435,7 @@ async function startOperators() {
   if(typeof state!=='boolean')return;
   shopState=state;shopToggle.hidden=false;
   shopToggle.textContent=state?'Pausar pedidos web':'Reanudar pedidos web';
-  shopStatus.textContent=state?'Pedidos web habilitados en el piloto.':'Nuevos pedidos web en pausa.';
+  shopStatus.textContent=state?'Recibiendo pedidos web.':'Nuevos pedidos web en pausa. Los anteriores se siguen atendiendo.';
  }
  async function refreshOperatorSummary(epoch){
   const [shop,totals]=await Promise.allSettled([api('/api/operators/shop'),api('/api/operators/cash-summary')]);
@@ -516,21 +516,40 @@ async function startOperators() {
  function isInventoryHold(order){return order.inventoryStatus==='hold'&&!['full','pending'].includes(order.refundStatus);}
  function comandaRows(order){return [el('h3','Garden Waffle'),el('p','COMANDA DE PRUEBA · NO PREPARAR'),el('p','Folio: '+short(order.folio)),el('p',order.fulfillment==='delivery'?'ENTREGA A DOMICILIO':'RECOGER'),...(order.details?.lines??[]).map(l=>row(l.name,'× '+l.quantity))];}
  function renderKitchen(){
-  const list=$('kitchen-list'),grid=el('div','','kitchen-grid');list.replaceChildren();
-  const relevant=orders.filter(o=>['paid','cash'].includes(o.payment)&&!['full','pending'].includes(o.refundStatus)&&(isInventoryHold(o)||nextStage(o)));
-  if(!relevant.length){list.append(el('p','No hay pedidos pendientes de preparación o entrega.'));return;}
-  for(const o of relevant){
-   const next=nextStage(o),parts=o.details?.lines??[];
-   const card=el('article','','kitchen-card'),quantity=parts.reduce((count,l)=>count+l.quantity,0),held=isInventoryHold(o);
-   card.append(el('strong','Folio '+short(o.folio)),el('p',(labels[o.source]??'Otro canal')+' · '+(o.fulfillment==='delivery'?'Entrega':'Recoger')+' · '+quantity+' pz'),el('p',held?'Retenido. Faltan ingredientes.':fulfillmentLabels[o.fulfillmentStatus],'stock-state'));
-   for(const line of parts)card.append(el('p',line.quantity+' × '+line.name));
-   if(next){const advance=button(actions[next],()=>updateFulfillment(o,next,advance));advance.disabled=fulfillmentLocks.has(o.folio);card.append(advance);}
-   if(held){const retry=button('Reintentar descuento de inventario',()=>retryStock(o,retry));retry.disabled=fulfillmentLocks.has(o.folio);card.append(retry);}
-   if(next&&quantity)card.append(button('Imprimir comanda',()=>printThermal(comandaRows(o),kitchenMessage)));
-   card.append(button('Ver en pedidos',()=>{switchView('crm');for(const id of ['crm-search','crm-source','crm-pay','crm-stage'])$(id).value='';selected=o.folio;renderOrders();ol.focus();}));
-   grid.append(card);
+  const list=$('kitchen-list');list.replaceChildren();
+  const groups=new Map([
+   ['prep',{title:'Por preparar',orders:[]}],
+   ['handoff',{title:'Listos o en reparto',orders:[]}],
+   ['held',{title:'Revisar inventario',orders:[]}]
+  ]);
+  for(const o of orders){
+   if(!['paid','cash'].includes(o.payment)||['full','pending'].includes(o.refundStatus))continue;
+   const held=isInventoryHold(o),next=nextStage(o);
+   if(!held&&!next)continue;
+   const section=held?'held':['received','preparing'].includes(o.fulfillmentStatus)?'prep':'handoff';
+   groups.get(section).orders.push({o,held,next});
   }
-  list.append(grid);
+  if([...groups.values()].every(g=>!g.orders.length)){
+   list.append(el('p','No hay pedidos pagados por preparar o entregar.'));return;
+  }
+  for(const {title,orders:items} of groups.values()){
+   if(!items.length)continue;
+   const section=el('section','','kitchen-group'),grid=el('div','','kitchen-grid');
+   section.append(el('h3',title+' ('+items.length+')'),grid);
+   for(const {o,held,next} of items){
+    const parts=o.details?.lines??[];
+    const quantity=parts.reduce((count,l)=>count+l.quantity,0);
+    const card=el('article','','kitchen-card');
+    card.append(el('strong','Folio '+short(o.folio)),el('p',o.payment==='cash'?'Pagado en efectivo':'Pagado en línea','kitchen-paid'),el('p',(labels[o.source]??'Otro canal')+' · '+(o.fulfillment==='delivery'?'Entrega':'Recoger')+' · '+quantity+' pz'),el('p',held?'Retenido. Faltan ingredientes.':fulfillmentLabels[o.fulfillmentStatus],'stock-state'));
+    for(const line of parts)card.append(el('p',line.quantity+' × '+line.name));
+    if(next){const advance=button(actions[next],()=>updateFulfillment(o,next,advance));advance.disabled=fulfillmentLocks.has(o.folio);card.append(advance);}
+    if(held){const retry=button('Reintentar descuento de inventario',()=>retryStock(o,retry));retry.disabled=fulfillmentLocks.has(o.folio);card.append(retry);}
+    if(next&&quantity)card.append(button('Imprimir comanda',()=>printThermal(comandaRows(o),kitchenMessage)));
+    card.append(button('Ver en pedidos',()=>{switchView('crm');for(const id of ['crm-search','crm-source','crm-pay','crm-stage'])$(id).value='';selected=o.folio;renderOrders();ol.focus();}));
+    grid.append(card);
+   }
+   list.append(section);
+  }
  }
  function saleTotal(){
   return [...posCart].reduce((sum,[id,n])=>sum+(posRetry?.expectedUnits[id]??products.find(x=>x.id===id)?.cents??0)*n,0);

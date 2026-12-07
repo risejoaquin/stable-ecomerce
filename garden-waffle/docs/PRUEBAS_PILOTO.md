@@ -11,7 +11,8 @@ Ejecución reproducible: Node 24, `npm run build && npm test`. Las pruebas local
 | Recoger y entregar | Al cobrar quedan en Cocina; estados correctos, MXN 40 solo en domicilio; seguimiento sin datos privados | Flujos completos HTTP con Stripe simulado; pagos sandbox previos documentados en evidencias visuales |
 | Mostrador y caja | Total, cambio, folio único y venta en efectivo diferenciada de Stripe | Flujo completo HTTP local |
 | Recetas e inventario | Ajustes, porciones, ningún doble descuento con reintento; pedido pagado retenido si faltan insumos | HTTP local con stock ficticio; sin alterar existencias del piloto alojado |
-| Arqueo | Fondo + ventas desde apertura = esperado; el conteo muestra sobrante/faltante; cierre no duplicable e historial | HTTP local con SQLite y simulación de UI; no se registraron cortes falsos alojados |
+| Cocina y pausa | Muestra solo pedidos pagados: por preparar, listos/en reparto y retenidos. La pausa impide iniciar pedidos web nuevos, sin cancelar los anteriores ni bloquear mostrador | HTTP local y simulación de UI |
+| Arqueo histórico | Fuera del alcance de la sucursal con una operadora; oculto en el panel, sin borrar historial | Pruebas internas preservadas |
 | Recuperación de datos | Respaldar SQLite con WAL activo y cargar la copia conserva venta, precio, receta, stock y corte; el reintento conserva folio | Ensayo local con datos ficticios; no verifica respaldos ni recuperación del volumen de Railway |
 | Impresión | Calibración sin una venta; reimpresión conserva folio; comanda para pedidos pagados | Automatización del diálogo; comprobar papel de 58 mm, caracteres y márgenes con el equipo |
 | Instagram y Zernio | Configuración aislada; menú/cotización y confirmación sin cobrar | Adaptador local simulado; falta conectar cuenta profesional y probar DM real |

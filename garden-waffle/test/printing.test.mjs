@@ -260,6 +260,9 @@ test('Caja: el operador puede pausar la web y ver el efectivo registrado',async(
  await page.get('shop-toggle').fire('click');
  assert.equal(open,false);
  assert.equal(page.get('shop-toggle').textContent,'Reanudar pedidos web');
+ assert.match(page.get('shop-status').textContent,/Los anteriores se siguen atendiendo/);
+ await page.get('shop-toggle').fire('click');
+ assert.equal(open,true);
 });
 
 test('Menú de Caja cambia precio y agotado manual y actualiza el selector de venta',async()=>{
@@ -468,4 +471,24 @@ test('Caja: ante una confirmación interrumpida reintenta la misma venta antes d
  assert.equal(attempts[1].cash,10000);
  assert.equal(p.get('cash').disabled,false);
  assert.match(p.get('ticket').text().join(' '),new RegExp(folio.slice(0,8).toUpperCase()));
+});
+
+test('Cocina separa por preparar, listos y retenidos, sin mostrar pedidos pendientes de pago',async()=>{
+ const html=await readFile(new URL('../public/index.html',import.meta.url),'utf8');
+ assert.match(html,/<button[^>]*id="view-cash-register"[^>]*\bhidden\b/);
+ const order=(id,overrides)=>({folio:id.padEnd(36,'0'),source:'web',payment:'paid',fulfillment:'pickup',fulfillmentStatus:'received',details:{lines:[{name:'Waffle',quantity:1}]},...overrides});
+ const orders=[
+  order('paid-web',{details:{lines:[{name:'Waffle de fresa',quantity:2}]}}),
+  order('paid-pos',{source:'pos',payment:'cash',fulfillmentStatus:'ready_pickup'}),
+  order('paid-hold',{inventoryStatus:'hold'}),
+  order('owl',{payment:'unpaid',details:{lines:[{name:'Pendiente no mostrar',quantity:1}]}}),
+  order('done',{fulfillmentStatus:'completed',details:{lines:[{name:'Completado no mostrar',quantity:1}]}}),
+ ];
+ const page=await pilotPage('pos','',path=>path==='/api/catalog'?{catalog}:path==='/api/operators/orders'?{orders}:{authenticated:true});
+ const list=page.get('kitchen-list');
+ assert.deepEqual(list.children.map(s=>s.children[0].textContent),['Por preparar (1)','Listos o en reparto (1)','Revisar inventario (1)']);
+ assert.match(list.children[0].text().join(' '),/Pagado en línea.*2 × Waffle de fresa/);
+ assert.match(list.children[1].text().join(' '),/Pagado en efectivo.*Listo para recoger/);
+ assert.match(list.children[2].text().join(' '),/Retenido\. Faltan ingredientes/);
+ assert.doesNotMatch(list.text().join(' '),/no mostrar/);
 });

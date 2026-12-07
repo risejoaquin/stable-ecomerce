@@ -109,8 +109,8 @@ body[data-page="pos"] .ops-nav{display:grid;grid-template-columns:repeat(4,minma
 .cart-qty-icon::before,.cart-qty-icon.plus::after{content:"";position:absolute;top:50%;left:50%;width:14px;border-top:2px solid currentColor;transform:translate(-50%,-50%)}
 .cart-qty-icon.plus::after{transform:translate(-50%,-50%) rotate(90deg)}
 
-/* Cash reconciliation is separate from the point of sale and thermal output. */
-body[data-page="pos"] .ops-nav{grid-template-columns:repeat(6,minmax(0,1fr))}
+/* The single-operator panel has five visible shortcuts. */
+body[data-page="pos"] .ops-nav{grid-template-columns:repeat(5,minmax(0,1fr))}
 .cash-register .register-header{display:flex;gap:.8rem;justify-content:space-between;align-items:start;flex-wrap:wrap}
 .register-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,8rem),1fr));gap:.55rem;margin:.7rem 0 1rem}
 .register-metric{padding:.55rem .7rem;background:#fffaf3;border:1px solid var(--line);border-radius:.35rem}
@@ -137,3 +137,6 @@ body[data-page="pos"] .ops-nav{grid-template-columns:repeat(6,minmax(0,1fr))}
  #lines .cart-qty{justify-self:end}
  #order input,#order select{font-size:1rem}
 }
+
+.kitchen-group+.kitchen-group{margin-top:1.25rem;padding-top:1rem;border-top:1px solid var(--line)}
+.kitchen-group h3{margin:0 0 .35rem}.kitchen-card .kitchen-paid{font-weight:700;color:#254d30;font-size:.83rem}

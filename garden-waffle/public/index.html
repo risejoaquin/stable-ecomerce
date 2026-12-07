@@ -34,7 +34,7 @@
     <button type="button" class="outline" id="view-kitchen" aria-controls="kitchen" aria-pressed="false">Cocina</button>
     <button type="button" class="outline" id="view-menu" aria-controls="operator-menu" aria-pressed="false">Menú</button>
     <button type="button" class="outline" id="view-inventory" aria-controls="inventory" aria-pressed="false">Inventario</button>
-    <button type="button" class="outline" id="view-cash-register" aria-controls="cash-register" aria-pressed="false">Corte de caja</button>
+    <button type="button" class="outline" id="view-cash-register" aria-controls="cash-register" aria-pressed="false" hidden>Corte de caja</button>
   </nav>
   <div class="checkout ops-workspace">
     <section id="operator-menu" class="ops-card" aria-labelledby="operator-menu-title" hidden>
@@ -107,10 +107,10 @@
       <div id="orders"></div><div id="order-detail" class="order-detail" hidden></div>
     </section>
     <section id="kitchen" class="ops-card" aria-labelledby="kitchen-title" hidden>
-      <div class="eyebrow">OPERACIÓN</div><h2 id="kitchen-title">Cola de cocina</h2>
+      <div class="eyebrow">OPERACIÓN</div><h2 id="kitchen-title">Pedidos pagados</h2>
       <p>Pedidos pagados o de caja. Comprueba los pedidos retenidos antes de iniciar su preparación.</p>
       <button type="button" class="outline" id="kitchen-refresh">Actualizar cocina</button>
-      <p class="ops-hint">La cola se actualiza mientras Cocina está abierta. La comanda se imprime solo al pulsar Imprimir.</p>
+      <p class="ops-hint">Aquí solo aparecen pedidos pagados que aún requieren atención. Los pendientes de pago se consultan en Pedidos. La lista se actualiza al dejar Cocina abierta; para sacar papel, pulsa Imprimir comanda.</p>
       <p id="kitchen-message" class="message" role="status"></p><div id="kitchen-list"></div>
     </section>
     <section id="inventory" class="ops-card" aria-labelledby="inventory-title" hidden>
