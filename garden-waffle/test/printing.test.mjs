@@ -334,3 +334,27 @@ test('Tienda: si falla actualizar un precio, reintentar actualización nunca abr
  assert.equal(attempts.length,2);assert.equal(attempts[1].expectedUnits.fresa,11000);
  assert.equal(page.location.destination,'https://checkout.stripe.com/c/pay/cs_test_fixture');
 });
+
+test('Carrito estrecho: controles de 44px y entrega de $40 solo con domicilio',async()=>{
+ const css=await readFile(new URL('../public/style.css',import.meta.url),'utf8');
+ assert.match(css,/@media\(max-width:390px\)\{\s*#lines \.cart-line\{grid-template-columns:minmax\(0,1fr\) auto/);
+ assert.match(css,/#lines \.cart-line>span\{grid-column:1\/-1\}/);
+ assert.match(css,/#order input,#order select\{font-size:1rem\}/);
+ const page=await pilotPage('store','',()=>({catalog,stripe:true,pickupAddress:'Punto de prueba'}));
+ const mode=page.get('mode'),order=page.get('order'),address=page.get('address'),line=page.get('lines');
+ mode.value='pickup';
+ await page.get('products').find(n=>n.textContent==='Agregar al carrito').fire('click');
+ await line.find(n=>n['aria-label']==='Agregar Fresa y crema').fire('click');
+ const amounts=()=>page.get('totals').children.map(r=>r.children[1].textContent);
+ assert.deepEqual(amounts(),['$190.00','$0.00','$190.00']);
+ assert.equal(page.get('pickup-checkout').hidden,false);
+ assert.equal(page.get('address-label').hidden,true);
+ mode.value='delivery';await order.fire('input');
+ assert.deepEqual(amounts(),['$190.00','$40.00','$230.00']);
+ assert.equal(address.required,true);
+ assert.equal(page.get('pickup-checkout').hidden,true);
+ mode.value='pickup';await order.fire('input');
+ assert.deepEqual(amounts(),['$190.00','$0.00','$190.00']);
+ assert.equal(address.required,false);
+ assert.equal(page.get('count').textContent,2);
+});
