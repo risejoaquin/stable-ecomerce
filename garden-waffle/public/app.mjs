@@ -10,8 +10,10 @@ async function api(path,{body}={}){
 }
 const cart=new Map(),b=$('checkout'),msg=$('web-message');
 const isStore=document.body.dataset.page==='store',cartStorage='gw-cart-v1';
-function saveCart(){if(!isStore)return;try{sessionStorage.setItem(cartStorage,JSON.stringify({items:[...cart],mode:$('mode').value}));}catch{}}
+let checkoutFolio=null;
+function saveCart(){if(!isStore)return;try{sessionStorage.setItem(cartStorage,JSON.stringify({items:[...cart],mode:$('mode').value,checkoutFolio}));}catch{}}
 function loadCart(){if(!isStore)return;try{const saved=JSON.parse(sessionStorage.getItem(cartStorage));
+ if(typeof saved?.checkoutFolio==='string')checkoutFolio=saved.checkoutFolio;
  if(['pickup','delivery'].includes(saved?.mode))$('mode').value=saved.mode;
  if(Array.isArray(saved?.items))for(const line of saved.items){if(!Array.isArray(line)||line.length!==2)continue;const [id,n]=line;if(products.some(p=>p.id===id)&&Number.isInteger(n)&&n>0&&n<=10)cart.set(id,n);}
 }catch{}}
@@ -19,7 +21,7 @@ async function checkReturnedPayment(folio){
  for(let attempt=0;attempt<10;attempt++){
   try{
    const order=await api('/api/status/'+encodeURIComponent(folio));
-   if(order.payment==='paid'){cart.clear();saveCart();render();msg.textContent='Pago de prueba confirmado. Folio: '+order.folio;return;}
+   if(order.payment==='paid'){if(order.folio===checkoutFolio){checkoutFolio=null;cart.clear();saveCart();render();}msg.textContent='Pago de prueba confirmado. Folio: '+order.folio;return;}
    msg.textContent='Pedido registrado. Esperando la confirmación de Stripe…';
   }catch(error){if(error.status===404){msg.textContent=error.message;return;}msg.textContent='No se pudo consultar el pago. Reintentando…';}
   if(attempt<9)await new Promise(resolve=>setTimeout(resolve,1500));
@@ -45,7 +47,7 @@ function showTicket(order){
  t.hidden=false;t.replaceChildren(...rows,button('Imprimir ticket',()=>{const receipt=$('print-receipt');receipt.replaceChildren(...rows.map(x=>x.cloneNode(true)));receipt.hidden=false;window.print();}));
 }
 window.addEventListener('afterprint',()=>{$('print-receipt').hidden=true;});
-function adjust(id,offset){const n=Math.min(10,(cart.get(id)??0)+offset);if(n<=0)cart.delete(id);else cart.set(id,n);webKey=null;saveCart();render();}
+function adjust(id,offset){const n=Math.min(10,(cart.get(id)??0)+offset);if(n<=0)cart.delete(id);else cart.set(id,n);webKey=null;checkoutFolio=null;saveCart();render();}
 function row(left,right){const d=el('div','','row');d.append(el('span',left),el('strong',right));return d;}
 function render(){
  const out=$('lines');out.replaceChildren();
@@ -78,7 +80,7 @@ $('order').addEventListener('submit',async e=>{
  try{
   webKey??=crypto.randomUUID();
   const data=await api('/api/checkout',{body:{requestId:webKey,items:items(),mode:$('mode').value,name:$('customer').value,address:$('address').value}});
-  location.assign(data.url);
+  checkoutFolio=data.folio;saveCart();location.assign(data.url);
  }catch(ex){msg.textContent=ex.message;render();}
 });
 
