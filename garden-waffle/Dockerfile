@@ -1,8 +1,7 @@
 FROM node:24-bookworm-slim
 WORKDIR /app
-ENV NODE_ENV=production
+ENV NODE_ENV=production PORT=3000
 COPY --chown=node:node package.json *.mjs ./
 COPY --chown=node:node public public
 RUN mkdir -p /app/data && chown node:node /app/data
-USER node
-CMD ["node","server.mjs"]
+CMD ["node","--import","./volume.mjs","server.mjs"]
