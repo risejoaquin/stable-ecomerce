@@ -487,19 +487,26 @@ async function startOperators() {
   if(active&&view==='cash-register')void loadRegister();
   if(active&&view==='menu')void loadOperatorMenu();
   if(active&&view==='inventory'&&!inventory)void refreshInventory();
-  if(kitchenTick!==null&&view!=='kitchen'){window.clearTimeout(kitchenTick);kitchenTick=null;}
+  if(view!=='kitchen')stopKitchenTick();
   if(view==='kitchen')scheduleKitchen();
  }
  function kitchenHasKeyboardFocus(){const focus=document.activeElement;return !!(focus?.matches?.(':focus-visible')&&$('kitchen-list').contains(focus));}
- function scheduleKitchen(){
-  if(!active||currentView!=='kitchen'||kitchenTick!==null||!window.setTimeout)return;
-  kitchenTick=window.setTimeout(async()=>{
-   kitchenTick=null;
-   try{
-    if(active&&currentView==='kitchen'&&!document.hidden&&!fulfillmentLocks.size&&!kitchenHasKeyboardFocus())await refresh({background:true});
-   }finally{scheduleKitchen();}
-  },15000);
+ function stopKitchenTick(){
+  if(kitchenTick!==null){window.clearTimeout(kitchenTick);kitchenTick=null;}
  }
+ const canReadKitchen=()=>active&&currentView==='kitchen'&&!document.hidden;
+ async function readKitchenInBackground(){
+  try{if(canReadKitchen()&&!fulfillmentLocks.size&&!kitchenHasKeyboardFocus())await refresh({background:true});}
+  finally{scheduleKitchen();}
+ }
+ function scheduleKitchen(){
+  if(!canReadKitchen()||kitchenTick!==null||!window.setTimeout)return;
+  kitchenTick=window.setTimeout(()=>{kitchenTick=null;return readKitchenInBackground();},15000);
+ }
+ document.addEventListener?.('visibilitychange',()=>{
+  if(document.hidden)stopKitchenTick();
+  else if(canReadKitchen())void readKitchenInBackground();
+ });
  function operatorMessage(){return currentView==='kitchen'?kitchenMessage:crmMessage;}
  function nextStage(order){
   if(!['paid','cash'].includes(order.payment)||['full','pending'].includes(order.refundStatus)||order.inventoryStatus==='hold')return null;

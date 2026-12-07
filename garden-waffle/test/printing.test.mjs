@@ -12,6 +12,7 @@ class Element {
  cloneNode(deep){const clone=new Element(this.tagName);clone.textContent=this.textContent;if(deep)clone.children=this.children.map(node=>node.cloneNode(true));return clone;}
  addEventListener(type,handler){this.handlers.set(type,handler);}
  setAttribute(name,value){this[name]=value;}
+ getAttribute(name){return this[name]??null;}
  removeAttribute(name){delete this[name];}
  focus(){this.focused=true;}
  async fire(type){return this.handlers.get(type)?.({currentTarget:this,submitter:this,preventDefault(){}});}
@@ -87,7 +88,7 @@ test('POS: calibración y reimpresión solo abren el diálogo y conservan folio 
 async function pilotPage(page,search,read,extras={}){
  const [html,js]=await Promise.all(['index.html','app.mjs'].map(name=>readFile(new URL('../public/'+name,import.meta.url),'utf8')));
  const tree=new Map([...html.matchAll(/<(\w+)[^<>]*?\bid="([^"]+)"/g)].map(([,tag,id])=>[id,new Element(tag)]));
- const get=id=>tree.get(id),document={body:{dataset:{page}},getElementById:get,createElement:tag=>new Element(tag)};
+ const get=id=>tree.get(id),document={body:{dataset:{page}},getElementById:get,createElement:tag=>new Element(tag),...extras.document};
  const requests=[],location={search,assign(url){this.destination=url;}};
  const fetch=async(path,options)=>{
   requests.push(path);const data=await read(path,options);
@@ -97,7 +98,7 @@ async function pilotPage(page,search,read,extras={}){
   document,window:{addEventListener(){},...extras.window},fetch,location,URL,URLSearchParams,TextEncoder,crypto:{randomUUID,subtle:webcrypto.subtle}
  },{filename:'public/app.mjs'});
  await new Promise(setImmediate);
- return {get,requests,location};
+ return {get,requests,location,document};
 }
 
 test('Tienda: muestra las dos opciones, enlaza solo la dirección configurada y refresca preparación',async()=>{
@@ -411,4 +412,33 @@ test('Cocina refresca las comandas visibles sin imprimir y se detiene al salir',
  await next();assert.equal(checks,3);assert.equal(f.get('kitchen-list').children[0],grid);
  await f.get('view-pos').fire('click');
  assert.equal(timers.size,0);
+});
+
+test('Cocina reanuda al volver a la pestaña, conserva la cola sin red y limpia al expirar sesión',async()=>{
+ const timers=new Map(),listeners=new Map();let token=0,checks=0,response;
+ const orders=[{folio:'23b033dc-d440-4c7b-bf0e-3fdb532f71c9',source:'web',payment:'paid',fulfillmentStatus:'received',fulfillment:'pickup',refundStatus:'none',details:{lines:[{quantity:1,name:'Fresa y crema'}]}}];
+ const f=await pilotPage('pos','',(path,options)=>{
+  assert.equal(options.method,'GET');
+  if(path==='/api/catalog')return {catalog,stripe:false};
+  if(path==='/api/operators/orders'){checks++;return response??{orders};}
+  return {authenticated:true};
+ },{document:{hidden:false,addEventListener:(name,fn)=>listeners.set(name,fn)},window:{
+  setTimeout(fn){timers.set(++token,fn);return token;},clearTimeout(id){timers.delete(id);}
+ }});
+ const visibility=async hidden=>{f.document.hidden=hidden;listeners.get('visibilitychange')();await new Promise(setImmediate);};
+ await f.get('view-kitchen').fire('click');
+ assert.equal(timers.size,1);assert.equal(checks,1);
+ await visibility(true);
+ assert.equal(timers.size,0);assert.equal(checks,1);
+ response={httpError:503,error:'Sin conexión'};
+ await visibility(false);
+ assert.equal(checks,2);assert.equal(timers.size,1);
+ assert.match(f.get('kitchen-message').textContent,/Se conservan los últimos pedidos/);
+ assert.match(f.get('kitchen-list').text().join(' '),/Fresa y crema/);
+ const tick=async()=>{const [id,fn]=[...timers][0];timers.delete(id);await fn();};
+ response=null;await tick();
+ assert.equal(checks,3);assert.equal(f.get('kitchen-message').textContent,'Cola actualizada.');
+ response={httpError:401,error:'Sesión expirada'};await tick();
+ assert.equal(checks,4);assert.equal(timers.size,0);assert.equal(f.get('operator-panel').hidden,true);
+ assert.doesNotMatch(f.get('kitchen-list').text().join(' '),/Fresa y crema/);
 });
