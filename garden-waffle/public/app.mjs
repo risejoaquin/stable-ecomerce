@@ -5,30 +5,63 @@ async function api(path,{body}={}){
  const headers=body?{'Content-Type':'application/json'}:{};
  const res=await fetch(path,{credentials:'same-origin',method:body?'POST':'GET',headers,...(body?{body:JSON.stringify(body)}:{})});
  const data=await res.json();
- if(!res.ok)throw Object.assign(new Error(data.error??'No se completó la solicitud.'),{status:res.status});
+ if(!res.ok)throw Object.assign(new Error(data.error??'No se completó la solicitud.'),{status:res.status,code:data.code,folio:data.folio});
  return data;
 }
 const cart=new Map(),b=$('checkout'),msg=$('web-message');
 const isStore=document.body.dataset.page==='store',cartStorage='gw-cart-v1';
-let checkoutFolio=null;
-function saveCart(){if(!isStore)return;try{sessionStorage.setItem(cartStorage,JSON.stringify({items:[...cart],mode:$('mode').value,checkoutFolio}));}catch{}}
+let checkoutFolio=null,checkoutIntent=null,checkoutBusy=false,checkoutHeld=false;
+let products=[],stripe=false;
+const validFolio=value=>typeof value==='string'&&/^[a-f0-9-]{36}$/i.test(value);
+const checkoutLabels={open:'Pendiente',processing:'Stripe está procesando',failed:'Pago fallido',expired:'Sesión de pago vencida',paid:'Pagado'};
+function saveCart(){if(!isStore)return;try{sessionStorage.setItem(cartStorage,JSON.stringify({items:[...cart],mode:$('mode').value,checkoutFolio,checkoutIntent}));}catch{}}
 function loadCart(){if(!isStore)return;try{const saved=JSON.parse(sessionStorage.getItem(cartStorage));
- if(typeof saved?.checkoutFolio==='string')checkoutFolio=saved.checkoutFolio;
+ if(validFolio(saved?.checkoutFolio))checkoutFolio=saved.checkoutFolio;
+ if(validFolio(saved?.checkoutIntent?.id)&&/^[a-f0-9]{64}$/.test(saved?.checkoutIntent?.fingerprint??''))checkoutIntent=saved.checkoutIntent;
  if(['pickup','delivery'].includes(saved?.mode))$('mode').value=saved.mode;
  if(Array.isArray(saved?.items))for(const line of saved.items){if(!Array.isArray(line)||line.length!==2)continue;const [id,n]=line;if(products.some(p=>p.id===id)&&Number.isInteger(n)&&n>0&&n<=10)cart.set(id,n);}
 }catch{}}
+async function checkoutId(payload){
+ const previous=checkoutIntent?.id,id=previous??crypto.randomUUID();
+ // Save only a salted fingerprint and an idempotency key, never names or addresses.
+ const encoded=new TextEncoder().encode(id+'\n'+JSON.stringify(payload));
+ const digest=await crypto.subtle.digest('SHA-256',encoded);
+ const fingerprint=Array.from(new Uint8Array(digest),v=>v.toString(16).padStart(2,'0')).join('');
+ if(previous===id&&checkoutIntent.fingerprint===fingerprint)return id;
+ // If details changed, hash again with the new id so another retry can match it.
+ if(previous){checkoutIntent=null;checkoutFolio=null;return checkoutId(payload);}
+ checkoutIntent={id,fingerprint};saveCart();return id;
+}
+function releaseReturnedPayment(folio,{clearCart=false}={}){
+ if(folio===checkoutFolio){
+  checkoutFolio=null;checkoutIntent=null;
+  if(clearCart)cart.clear();
+  saveCart();
+ }
+ checkoutHeld=false;render();
+}
 async function checkReturnedPayment(folio){
+ if(!validFolio(folio)){msg.textContent='El folio no es válido.';return;}
+ if(folio===checkoutFolio){checkoutHeld=true;render();}
  for(let attempt=0;attempt<10;attempt++){
   try{
-   const order=await api('/api/status/'+encodeURIComponent(folio));
-   if(order.payment==='paid'){if(order.folio===checkoutFolio){checkoutFolio=null;cart.clear();saveCart();render();}msg.textContent='Pago de prueba confirmado. Folio: '+order.folio;return;}
-   msg.textContent='Pedido registrado. Esperando la confirmación de Stripe…';
+   const order=await api('/api/status/'+encodeURIComponent(folio)),state=order.checkoutStatus??order.payment;
+   if(state==='paid'){
+    releaseReturnedPayment(order.folio,{clearCart:true});
+    const note=(order.refundStatus==='full'?'Pago de prueba reembolsado.':order.refundStatus==='partial'?'Pago de prueba parcialmente reembolsado.':'Pago de prueba confirmado.');
+    msg.textContent=note+' Folio: '+order.folio;return;
+   }
+   if(state==='failed'||state==='expired'){
+    releaseReturnedPayment(order.folio);
+    msg.textContent=checkoutLabels[state]+'. Si quieres, vuelve a iniciar el pago desde el carrito. Folio: '+order.folio;return;
+   }
+   if(state==='processing'&&folio===checkoutFolio){checkoutHeld=true;render();}
+   msg.textContent=state==='processing'?'Stripe está procesando este pago. No inicies otro intento.':'Pedido registrado. Esperando la confirmación de Stripe…';
   }catch(error){if(error.status===404){msg.textContent=error.message;return;}msg.textContent='No se pudo consultar el pago. Reintentando…';}
   if(attempt<9)await new Promise(resolve=>setTimeout(resolve,1500));
  }
  msg.textContent='La confirmación aún no está disponible. Conserva este folio y actualiza más tarde: '+folio;
 }
-let products=[],stripe=false,webKey=null;
 function button(label,fn){const e=el('button',label,'btn');e.type='button';e.addEventListener('click',fn);return e;}
 function illustration(color){
  const art=el('div','','art '+color),plate=el('div','','plate'),waffle=el('div','','waffle');
@@ -41,13 +74,20 @@ function detail(p){
  d.showModal();
 }
 $('close-detail').addEventListener('click',()=>$('product-detail').close());
-function showTicket(order){
- const t=$('ticket');
- const rows=[el('h3','Garden Waffle'),el('p','TICKET DE PRUEBA'),el('p','Folio: '+order.folio.slice(0,8).toUpperCase()),el('p',new Date(order.created).toLocaleString('es-MX',{timeZone:'America/Hermosillo'})),...order.details.lines.map(l=>row(l.name+' × '+l.quantity,money(l.unit*l.quantity))),row('Total',money(order.total)),row('Efectivo',money(order.details.cash)),row('Cambio',money(order.details.change))];
- t.hidden=false;t.replaceChildren(...rows,button('Imprimir ticket',()=>{const receipt=$('print-receipt');receipt.replaceChildren(...rows.map(x=>x.cloneNode(true)));receipt.hidden=false;window.print();}));
+function printThermal(rows){
+ const receipt=$('print-receipt'),status=$('print-status');
+ if(typeof window.print!=='function'){status.textContent='Este navegador no permite imprimir. Usa Chrome o Edge en el equipo conectado.';return;}
+ receipt.replaceChildren(...rows.map(x=>x.cloneNode(true)));receipt.hidden=false;
+ status.textContent='Selecciona la POS-58 en el diálogo. La caja no confirma si el papel salió.';
+ try{window.print();}catch{receipt.replaceChildren();receipt.hidden=true;status.textContent='No se abrió el diálogo de impresión. Puedes reintentar sin registrar otra venta.';}
 }
-window.addEventListener('afterprint',()=>{$('print-receipt').hidden=true;});
-function adjust(id,offset){const n=Math.min(10,(cart.get(id)??0)+offset);if(n<=0)cart.delete(id);else cart.set(id,n);webKey=null;checkoutFolio=null;saveCart();render();}
+function showTicket(order,{reprint=false}={}){
+ const t=$('ticket');
+ const rows=[el('h3','Garden Waffle'),el('p',reprint?'TICKET DE PRUEBA · COPIA':'TICKET DE PRUEBA'),el('p','Folio: '+order.folio.slice(0,8).toUpperCase()),el('p',new Date(order.created).toLocaleString('es-MX',{timeZone:'America/Hermosillo'})),...order.details.lines.map(l=>row(l.name+' × '+l.quantity,money(l.unit*l.quantity))),row('Total',money(order.total)),row('Efectivo',money(order.details.cash)),row('Cambio',money(order.details.change))];
+ t.hidden=false;t.replaceChildren(...rows,button(reprint?'Reimprimir copia':'Imprimir ticket',()=>printThermal(rows)));
+}
+window.addEventListener('afterprint',()=>{const r=$('print-receipt');r.hidden=true;r.replaceChildren();});
+function adjust(id,offset){const n=Math.min(10,(cart.get(id)??0)+offset);if(n<=0)cart.delete(id);else cart.set(id,n);saveCart();render();}
 function row(left,right){const d=el('div','','row');d.append(el('span',left),el('strong',right));return d;}
 function render(){
  const out=$('lines');out.replaceChildren();
@@ -58,7 +98,7 @@ function render(){
  $('address-label').hidden=!delivery;$('address').required=delivery;
  $('count').textContent=count;
  $('totals').replaceChildren(row('Subtotal',money(subtotal)),row('Envío',money(delivery?4000:0)),row('Total',money(subtotal+(delivery?4000:0))));
- b.disabled=!stripe||!count;
+ b.disabled=!stripe||!count||checkoutHeld||checkoutBusy;
 }
 try{
  const data=await api('/api/catalog');products=data.catalog;stripe=data.stripe;
@@ -71,17 +111,25 @@ try{
  if(!stripe)msg.textContent='Stripe de prueba aún no está conectado. Puedes probar el menú y el carrito.';
  const q=new URLSearchParams(location.search);
  if(isStore&&q.has('pedido')){location.hash='carrito';void checkReturnedPayment(q.get('pedido'));}
- else if(isStore&&q.has('cancelado')){msg.textContent='Pago cancelado. Tus productos siguen en el carrito.';location.hash='carrito';}
+ else if(isStore&&q.has('cancelado')){msg.textContent='Saliste del pago. Tu carrito se conserva.';location.hash='carrito';}
 }catch(e){msg.textContent=e.message;}
 render();
-$('order').addEventListener('input',()=>{webKey=null;saveCart();render();});
+$('order').addEventListener('input',()=>{saveCart();render();});
 $('order').addEventListener('submit',async e=>{
- e.preventDefault();b.disabled=true;
+ e.preventDefault();if(checkoutBusy||checkoutHeld)return;checkoutBusy=true;render();
  try{
-  webKey??=crypto.randomUUID();
-  const data=await api('/api/checkout',{body:{requestId:webKey,items:items(),mode:$('mode').value,name:$('customer').value,address:$('address').value}});
+  const payload={items:items().sort((a,b)=>a.id.localeCompare(b.id)),mode:$('mode').value,name:$('customer').value.trim(),address:$('mode').value==='delivery'?$('address').value.trim():''};
+  const requestId=await checkoutId(payload);
+  const data=await api('/api/checkout',{body:{requestId,...payload}});
   checkoutFolio=data.folio;saveCart();location.assign(data.url);
- }catch(ex){msg.textContent=ex.message;render();}
+ }catch(error){
+  msg.textContent=error.message;
+  if(['checkout_expired','checkout_failed'].includes(error.code)){
+   checkoutIntent=null;checkoutFolio=null;saveCart();
+  }else if(['checkout_processing','checkout_paid','checkout_retry_window_closed'].includes(error.code)&&validFolio(error.folio)){
+   checkoutFolio=error.folio;saveCart();void checkReturnedPayment(error.folio);
+  }
+ }finally{checkoutBusy=false;render();}
 });
 
 if(!isStore){document.title='Garden Waffle · Caja y pedidos';void startOperators();}
@@ -94,6 +142,7 @@ async function startOperators() {
  const posCart=new Map(),refundAttempts=new Map(),refundLocks=new Set();
  let posKey=null,orders=[],selected=null,loading=false,active=false,savePending=false,version=0,orderRevision=0;
  const ol=$('order-detail');
+ const paymentLabel=o=>o.source==='web'&&checkoutLabels[o.checkoutStatus]?checkoutLabels[o.checkoutStatus]:(payments[o.payment]??o.payment);
  const date=v=>new Date(v).toLocaleString('es-MX',{timeZone:'America/Hermosillo',dateStyle:'medium',timeStyle:'short'});
  const short=v=>v.slice(0,8).toUpperCase();
  function cents(raw) {
@@ -105,7 +154,7 @@ async function startOperators() {
   login.hidden=next;panel.hidden=!next;authMessage.textContent=message;authMessage.hidden=!message;
   if(!next){
    $('key').value='';orders=[];selected=null;posCart.clear();posKey=null;refundAttempts.clear();renderOrders();renderSale();
-   $('ticket').hidden=true;$('ticket').replaceChildren();$('print-receipt').replaceChildren();$('print-receipt').hidden=true;cash.value='';
+   $('ticket').hidden=true;$('ticket').replaceChildren();$('print-receipt').replaceChildren();$('print-receipt').hidden=true;$('print-status').textContent='';cash.value='';
    posMessage.textContent='';crmMessage.textContent='';
   }
  }
@@ -132,7 +181,7 @@ async function startOperators() {
  }
  function shownOrders(){
   const search=$('crm-search').value.trim().toLocaleLowerCase('es-MX'),source=$('crm-source').value,payment=$('crm-pay').value;
-  return orders.filter(o=>(!source||o.source===source)&&(!payment||o.payment===payment||(payment==='refunded'&&o.refundStatus==='full'))
+  return orders.filter(o=>(!source||o.source===source)&&(!payment||(labels[o.source]&&o.source==='web'&&checkoutLabels[payment]?o.checkoutStatus===payment||(payment==='paid'&&o.payment==='paid'):o.payment===payment||(payment==='refunded'&&o.refundStatus==='full')))
    &&(!search||[o.folio,o.details?.name].some(v=>String(v??'').toLocaleLowerCase('es-MX').includes(search))));
  }
  function renderOrders(){
@@ -140,7 +189,7 @@ async function startOperators() {
   if(!results.length)list.append(el('p',orders.length?'No hay pedidos que coincidan.':'No hay pedidos cargados.'));
   for(const o of results){
    const div=el('div','','order-summary');
-   const left=el('div');left.append(el('strong',(labels[o.source]??'Otro canal')+' · '+short(o.folio)),el('span',(payments[o.payment]??o.payment)+(o.refundStatus&&o.refundStatus!=='none'?' · '+(refundLabels[o.refundStatus]??o.refundStatus):'')+' · '+date(o.created),'order-meta'));
+   const left=el('div');left.append(el('strong',(labels[o.source]??'Otro canal')+' · '+short(o.folio)),el('span',paymentLabel(o)+(o.refundStatus&&o.refundStatus!=='none'?' · '+(refundLabels[o.refundStatus]??o.refundStatus):'')+' · '+date(o.created),'order-meta'));
    const btn=button('Ver',()=>{selected=o.folio;renderDetail();ol.focus();});btn.className='outline';btn.setAttribute('aria-label','Ver pedido '+short(o.folio));
    div.append(left,el('strong',money(o.total)),btn);list.append(div);
   }
@@ -153,13 +202,13 @@ async function startOperators() {
   const details=order.details??{};
   const title=el('h3','Pedido '+short(order.folio)),close=button('Cerrar detalle',()=>{selected=null;renderDetail();});
   close.className='outline';
-  ol.append(title,el('p',(labels[order.source]??'Otro canal')+' · '+date(order.created)),row('Folio completo',order.folio),row('Pago',payments[order.payment]??order.payment),row('Modalidad',order.fulfillment==='delivery'?'Entrega':'Recoger'));
+  ol.append(title,el('p',(labels[order.source]??'Otro canal')+' · '+date(order.created)),row('Folio completo',order.folio),row('Pago',paymentLabel(order)),row('Modalidad',order.fulfillment==='delivery'?'Entrega':'Recoger'));
   if(details.name)ol.append(row('Cliente',details.name));
   if(details.address)ol.append(row('Dirección',details.address));
   for(const l of (details.lines??[]))ol.append(row(l.name+' × '+l.quantity,money(l.unit*l.quantity)));
   if(details.delivery)ol.append(row('Envío',money(details.delivery)));
   ol.append(row('Total',money(order.total)));
-  if(order.source==='pos')ol.append(button('Ver ticket de esta venta',()=>{showTicket(order);$('ticket').tabIndex=-1;$('ticket').focus();}));
+  if(order.source==='pos')ol.append(button('Ver ticket de esta venta',()=>{showTicket(order,{reprint:true});$('ticket').tabIndex=-1;$('ticket').focus();}));
   if(order.source==='web'&&Number.isSafeInteger(order.refundedCents)) {
    ol.append(row('Monto reembolsado',money(order.refundedCents)));
    if(Number.isSafeInteger(order.refundableCents))ol.append(row('Disponible para reembolso',money(order.refundableCents)));
@@ -248,6 +297,10 @@ async function startOperators() {
   try{await api('/api/operators/logout',{body:{}});setSession(false,'Sesión cerrada.');$('key').focus();}
   catch(error){handle(error,crmMessage);}
   finally{submit.disabled=false;}
+ });
+ $('print-calibration').addEventListener('click',()=>{
+  if(!active)return;
+  printThermal([el('h3','Garden Waffle'),el('p','PRUEBA POS-58 · SIN VENTA'),el('p','Límite de 32 caracteres:'),el('p','|123456789012345678901234567890|','thermal-ruler'),row('Acentos','Canción · Café'),el('p','FIN DE PRUEBA')]);
  });
  $('add-pos').addEventListener('click',()=>{
   const id=$('pos-item').value,n=Number($('pos-qty').value),current=posCart.get(id)??0;

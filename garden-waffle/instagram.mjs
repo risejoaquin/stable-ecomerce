@@ -4,8 +4,20 @@ const short=(s,n)=>typeof s==='string'&&s.length<=n?s:'';
 const simplify=s=>s.normalize('NFD').replace(/\p{M}/gu,'').trim().toLowerCase();
 const trim=(s,n)=>s.trim().replace(/\s+/g,' ').slice(0,n);
 const mx=s=>formatCurrency(fromMinorUnits(s));
+const pilotId=value=>typeof value==='string'&&/^[A-Za-z0-9:_-]{1,180}$/.test(value);
+const eventId=value=>typeof value==='string'&&/^[!-~]{1,180}$/.test(value);
+const scopedConfig=({profileId,accountId,allowedSender}={})=>[profileId,accountId,allowedSender].every(pilotId);
+export function isZernioPilotReady(config={}){
+ return scopedConfig(config)&&typeof config.apiKey==='string'&&Boolean(config.apiKey.trim())&&
+  typeof config.secret==='string'&&config.secret.length>=20&&Boolean(config.secret.trim());
+}
+export function validZernioEnvelope(body,headers){
+ return eventId(body?.id)&&
+  typeof body.event==='string'&&/^[a-z0-9_]+(?:\.[a-z0-9_]+)+$/.test(body.event)&&
+  body.id===headers?.['x-zernio-event-id']&&body.event===headers?.['x-zernio-event'];
+}
 export function validZernio(raw,signature,secret){
- if(!secret||typeof signature!=='string'||!/^[a-f0-9]{64}$/i.test(signature))return false;
+ if(typeof secret!=='string'||secret.length<20||typeof signature!=='string'||!/^[a-f0-9]{64}$/i.test(signature))return false;
  return timingSafeEqual(Buffer.from(signature,'hex'),createHmac('sha256',secret).update(raw).digest());
 }
 export function parseInstagram(text){
@@ -28,13 +40,14 @@ export function parseInstagram(text){
  return {action:'ignore'};
 }
 const form='Escribe en un mensaje: PEDIDO; Producto: fresa o chocolate; Cantidad: 1; Modalidad: recoger o entrega; Nombre: tu nombre. Si es entrega, agrega Dirección: calle y referencia. El envío cuesta $40 MXN. No envíes datos de pago.';
-export function processZernio({db,body,accountId,allowedSender,live=false,now=Date.now()}){
+export function processZernio({db,body,profileId,accountId,allowedSender,now=Date.now()}){
+ if(!scopedConfig({profileId,accountId,allowedSender}))return {ignored:true};
  if(body?.event==='webhook.test'||body?.test===true)return {ignored:true};
- const m=body?.message, event=short(body?.id,180);
- if(body?.event!=='message.received'||m?.direction!=='incoming'||m?.platform!=='instagram'||body?.account?.accountId!==accountId||body?.metadata?.standby||!event)return {ignored:true};
- const conv=short(m.conversationId,180), sender=short(m.sender?.id,180), text=short(m.text,1600), sent=Date.parse(m.sentAt);
- if(!conv||!sender||!text||!Number.isFinite(sent)||sent<now-86300000||sent>now+60000||(!live&&(!allowedSender||sender!==allowedSender)))return {ignored:true};
- const key=createHash('sha256').update(JSON.stringify([accountId,conv,sender])).digest('hex'),parsed=parseInstagram(text);
+ const m=body?.message,a=body?.account,event=body?.id;
+ if(body?.event!=='message.received'||m?.direction!=='incoming'||m?.platform!=='instagram'||a?.accountId!==accountId||a?.profileId!==profileId||body?.metadata?.standby||!eventId(event))return {ignored:true};
+ const conv=m.conversationId,sender=m.sender?.id,text=short(m.text,1600),sent=Date.parse(m.sentAt);
+ if(!pilotId(conv)||sender!==allowedSender||!text||!Number.isFinite(sent)||sent<now-86300000||sent>now+60000)return {ignored:true};
+ const key=createHash('sha256').update(JSON.stringify([profileId,accountId,conv,sender])).digest('hex'),parsed=parseInstagram(text);
  if(parsed.action==='ignore')return {ignored:true};
  return db.zTransaction(()=>{
   if(!db.zRegister(event,now))return {duplicate:true};
@@ -64,21 +77,32 @@ export function processZernio({db,body,accountId,allowedSender,live=false,now=Da
   return {queued:true};
  });
 }
-export function startZernioOutbox({db,apiKey,fetcher=fetch}){
- if(!apiKey)return ()=>{};
+// Keep transport errors and provider response bodies out of logs and storage.
+export async function deliverZernioReply({row,apiKey,accountId,fetcher=fetch}){
+ if(typeof apiKey!=='string'||!apiKey.trim()||!pilotId(accountId)||row?.account!==accountId||!pilotId(row.conversation))return 'failed';
+ try{
+  const response=await fetcher('https://zernio.com/api/v1/inbox/conversations/'+encodeURIComponent(row.conversation)+'/messages',{
+   method:'POST',headers:{authorization:'Bearer '+apiKey,'content-type':'application/json'},
+   body:JSON.stringify({accountId,message:row.reply}),redirect:'error',signal:AbortSignal.timeout(6000)
+  });
+  // Ignore the response body; it can contain the reply or private conversation data.
+  try{await response.body?.cancel();}catch{}
+  return response.ok?'sent':'failed';
+ }catch{
+  // Unknown acknowledgement: do not retry a potentially sent reply automatically.
+  return 'unknown';
+ }
+}
+export function startZernioOutbox({db,apiKey,accountId,fetcher=fetch}){
+ if(typeof apiKey!=='string'||!apiKey.trim()||!pilotId(accountId))return ()=>{};
  let busy=false;
  const tick=setInterval(async()=>{
   if(busy)return;
   busy=true;let row;
   try{
    row=db.zTake(Date.now());if(!row)return;
-   const response=await fetcher('https://zernio.com/api/v1/inbox/conversations/'+encodeURIComponent(row.conversation)+'/messages',{
-    method:'POST',headers:{authorization:'Bearer '+apiKey,'content-type':'application/json'},
-    body:JSON.stringify({accountId:row.account,message:row.reply}),signal:AbortSignal.timeout(6000)
-   });
-   db.zMark(row.event,response.ok?'sent':'failed');
+   db.zMark(row.event,await deliverZernioReply({row,apiKey,accountId,fetcher}));
   }catch{
-   // If the acknowledgement was lost, do not resend automatically.
    if(row)try{db.zMark(row.event,'unknown');}catch{}
   }finally{busy=false;}
  },1100);

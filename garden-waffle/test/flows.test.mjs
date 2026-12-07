@@ -6,15 +6,16 @@ import {openStore} from '../store.mjs';
 import {makeServer} from '../server.mjs';
 const key='testing-operator-key-long',secret='whsec_testfixture',sid='cs_test_123';
 const fixture=()=>({requestId:randomUUID(),items:[{id:'fresa',quantity:2}],mode:'delivery',name:'Persona de prueba',address:'Calle ficticia 1'});
-let app,db,url,calls;
+let app,db,url,calls,ops;
 before(async()=>{
  db=openStore(':memory:');calls=[];
- app=makeServer({db,operatorKey:key,stripeKey:'sk_test_example',webhookSecret:secret,site:'https://garden.example',fetcher:async(u,req)=>{calls.push(req);return new Response(JSON.stringify({id:sid,url:'https://checkout.stripe.com/pay/cs_test_123'}),{status:200});}});
+ app=makeServer({db,operatorKey:key,stripeKey:'sk_test_example',webhookSecret:secret,site:'https://garden.example',fetcher:async(u,req)=>{calls.push(req);return new Response(JSON.stringify({id:sid,url:'https://checkout.stripe.com/pay/cs_test_123',currency:'mxn',amount_total:23000,payment_status:'unpaid',status:'open',livemode:false,metadata:{request_id:req.body.get('metadata[request_id]')}}),{status:200});}});
  await new Promise(done=>app.listen(0,'127.0.0.1',done));url='http://127.0.0.1:'+app.address().port;
+ const origin='https://garden.example',login=await post('/api/operators/login',{key},{origin});
+ assert.equal(login.status,200);ops={cookie:login.headers.get('set-cookie').split(';')[0],origin};
 });
 after(async()=>{await new Promise(done=>app.close(done));db.close();});
 const post=(path,body,headers={})=>fetch(url+path,{method:'POST',headers:{'content-type':'application/json',...headers},body:JSON.stringify(body)});
-const ops={authorization:'Bearer '+key};
 test('el monto de entrega es exactamente MXN $40; recogida no paga envío',()=>{
  assert.equal(quote(fixture().items,'pickup').total,19000);assert.equal(quote(fixture().items,'delivery').total,23000);
  assert.throws(()=>quote([{id:'fresa',quantity:11}],'pickup'));

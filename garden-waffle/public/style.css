@@ -13,6 +13,9 @@ dialog::backdrop{background:#26170ab0}#close-detail{display:block;margin:0 0 .75
  #print-receipt h3{font:bold 11pt/1.2 Arial;margin:0 0 2mm}
  #print-receipt p{color:#000;margin:.6mm 0}
  #print-receipt .row{padding:1mm 0;border-bottom:1px dotted #333;gap:1mm;break-inside:avoid}
+ #print-receipt .row>span{min-width:0;overflow-wrap:anywhere}
+ #print-receipt .row>strong{flex:none;white-space:nowrap}
+ #print-receipt .thermal-ruler{white-space:pre;font:8pt/1.2 monospace}
 }
 [hidden]{display:none!important}
 .operator h1{font-size:clamp(2.25rem,6vw,4.3rem)}
@@ -38,3 +41,5 @@ dialog::backdrop{background:#26170ab0}#close-detail{display:block;margin:0 0 .75
 .refund-form{padding:.75rem}
 @media(max-width:850px){.operator .checkout{grid-template-columns:1fr}}
 @media(max-width:380px){.cash-pick{grid-template-columns:minmax(0,1fr) 4.2rem}.cash-pick button{grid-column:1/-1;justify-self:start;margin-top:0}.crm-filters{grid-template-columns:1fr 1fr}.crm-filters label:first-child{grid-column:1/-1}.order-summary{font-size:.82rem}}
+
+.operator-print{margin-top:.9rem}.operator-print details{margin-top:.7rem;color:var(--muted);font-size:.86rem}.operator-print summary{cursor:pointer}

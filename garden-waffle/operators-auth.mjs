@@ -5,10 +5,25 @@ const sessionAge = 8 * 60 * 60;
 const limitMs = 60_000;
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const hash = value => createHash('sha256').update(value).digest();
-const equal = (left, right) => typeof left === 'string' && timingSafeEqual(hash(left), hash(right));
+const safeMethod = method => method === 'GET' || method === 'HEAD';
+function canonicalOrigin(site) {
+  try {
+    const url = new URL(site);
+    if (url.protocol === 'https:' && url.origin === site) return url.origin;
+  } catch {}
+  return '';
+}
+function loopbackOrigin(req) {
+  // Permit an unconfigured URL only for an explicitly local development server.
+  const host = req.headers.host;
+  if (!['::1','127.0.0.1','::ffff:127.0.0.1'].includes(req.socket?.remoteAddress)) return '';
+  return typeof host === 'string' && /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?$/.test(host) ? 'http://' + host : '';
+}
 
 export function makeOperatorAuth({ operatorKey = '', site = '', now = Date.now } = {}) {
-  const enabled = typeof operatorKey === 'string' && operatorKey.length >= 20;
+  const enabled = typeof operatorKey === 'string' && operatorKey.length >= 20 && operatorKey.length <= 300 && operatorKey.trim() === operatorKey;
+  const keyDigest = enabled ? hash(operatorKey) : null;
+  const configuredOrigin = canonicalOrigin(site);
   const sessions = new Map();
   const attempts = new Map();
   const operations = new Map([
@@ -17,11 +32,15 @@ export function makeOperatorAuth({ operatorKey = '', site = '', now = Date.now }
     ['/api/operators/logout', 'POST']
   ]);
 
-  function assertSameSite(req) {
+  function assertSameOrigin(req, required = false) {
     const fetchSite = req.headers['sec-fetch-site'];
-    if (fetchSite === 'cross-site' || fetchSite === 'same-site') throw fail(403, 'Solicitud de otro sitio rechazada.');
+    if (fetchSite !== undefined && fetchSite !== 'same-origin' && !(fetchSite === 'none' && safeMethod(req.method))) {
+      throw fail(403, 'Solicitud de otro sitio rechazada.');
+    }
+    const expected = configuredOrigin || loopbackOrigin(req);
     const origin = req.headers.origin;
-    if (origin && origin !== (site || ('http://' + req.headers.host))) throw fail(403, 'Origen no permitido.');
+    if (required && !expected) throw fail(503, 'Configura la URL de la caja.');
+    if (origin !== expected && (origin !== undefined || required)) throw fail(403, 'Origen no permitido.');
   }
   function sessionId(req) {
     const cookie = req.headers.cookie;
@@ -31,14 +50,16 @@ export function makeOperatorAuth({ operatorKey = '', site = '', now = Date.now }
     const token = tags[0].slice(cookieName.length + 1);
     return /^[a-zA-Z0-9_-]{43}$/.test(token) ? hash(token).toString('hex') : '';
   }
-  function check(req, { sessionOnly = false } = {}) {
+  function check(req) {
     if (!enabled) throw fail(503, 'Caja no configurada.');
-    assertSameSite(req);
+    assertSameOrigin(req);
     const id = sessionId(req);
     const expiry = sessions.get(id);
-    if (expiry > now()) return true;
+    if (expiry > now()) {
+      if (req.method && !safeMethod(req.method)) assertSameOrigin(req, true);
+      return true;
+    }
     if (expiry) sessions.delete(id);
-    if (!sessionOnly && equal(req.headers.authorization, 'Bearer ' + operatorKey)) return true;
     throw fail(401, 'Inicia sesión para usar la caja.');
   }
   function setCookie(res, value, maxAge) {
@@ -59,9 +80,9 @@ export function makeOperatorAuth({ operatorKey = '', site = '', now = Date.now }
     if (!method) return false;
     if (m !== method) throw fail(405, 'Método no permitido.');
     if (!enabled) throw fail(503, 'Caja no configurada.');
-    assertSameSite(req);
+    assertSameOrigin(req, m === 'POST');
     if (p.endsWith('/session')) {
-      check(req, { sessionOnly: true });
+      check(req);
       respond(200, { authenticated: true });
       return true;
     }
@@ -77,7 +98,7 @@ export function makeOperatorAuth({ operatorKey = '', site = '', now = Date.now }
     attempts.set(ip, slot);
     ++slot.count;
     const { body } = await jsonBody(req, 2048);
-    if (typeof body?.key !== 'string' || body.key.length > 300 || !equal(body.key, operatorKey)) {
+    if (typeof body?.key !== 'string' || body.key.length > 300 || !timingSafeEqual(hash(body.key), keyDigest)) {
       throw fail(401, 'La llave de operador no es válida.');
     }
     attempts.delete(ip);

@@ -13,6 +13,10 @@ export function openStore(path){
   payload TEXT NOT NULL, stripe_session TEXT UNIQUE
 
  );
+ CREATE TABLE IF NOT EXISTS gw_stripe_checkout_states (
+  order_id TEXT PRIMARY KEY REFERENCES gw_orders(request_id),
+  status TEXT NOT NULL CHECK (status IN ('processing','failed','expired'))
+ );
  CREATE TABLE IF NOT EXISTS gw_stripe_payments (
   order_id TEXT PRIMARY KEY REFERENCES gw_orders(request_id), intent TEXT UNIQUE NOT NULL
  );
@@ -28,15 +32,21 @@ export function openStore(path){
  CREATE INDEX IF NOT EXISTS gw_ig_outbox_status ON gw_ig_outbox(status,expires);
  `);
  const insert=db.prepare('INSERT OR IGNORE INTO gw_orders (request_id,fingerprint,folio,created,source,payment,fulfillment,total_minor,payload) VALUES(?,?,?,?,?,?,?,?,?)');
- const get=db.prepare('SELECT * FROM gw_orders WHERE request_id=?');
- const byFolio=db.prepare('SELECT * FROM gw_orders WHERE folio=?');
+ const orderSelect='SELECT gw_orders.*, gw_stripe_checkout_states.status AS checkout_state FROM gw_orders LEFT JOIN gw_stripe_checkout_states ON gw_orders.request_id=gw_stripe_checkout_states.order_id';
+ const get=db.prepare(orderSelect+' WHERE request_id=?');
+ const byFolio=db.prepare(orderSelect+' WHERE folio=?');
  const map=x=>x&&({...x,details:JSON.parse(x.payload)});
  return {
   put(input){insert.run(input.request_id,input.fingerprint,input.folio,input.created,input.source,input.payment,input.fulfillment,input.total_minor,JSON.stringify(input.details));return map(get.get(input.request_id));},
   get:id=>map(get.get(id)),folio:folio=>map(byFolio.get(folio)),
-  list:()=>db.prepare('SELECT * FROM gw_orders ORDER BY created DESC LIMIT 100').all().map(map),
+  list:()=>db.prepare(orderSelect+' ORDER BY created DESC LIMIT 100').all().map(map),
   checkout(id,session){db.prepare('UPDATE gw_orders SET stripe_session=? WHERE request_id=? AND (stripe_session IS NULL OR stripe_session=?)').run(session,id,session);return map(get.get(id));},
   pay(id,session,amount){return db.prepare("UPDATE gw_orders SET payment='paid' WHERE request_id=? AND source='web' AND stripe_session=? AND total_minor=? AND payment='unpaid'").run(id,session,amount).changes;},
+  checkoutStage(id,status){
+   return db.prepare(`INSERT INTO gw_stripe_checkout_states VALUES(?,?)
+    ON CONFLICT(order_id) DO UPDATE SET status=excluded.status
+    WHERE gw_stripe_checkout_states.status='processing'`).run(id,status).changes;
+  },
   bindPaymentIntent(id,intent){db.prepare('INSERT OR IGNORE INTO gw_stripe_payments VALUES(?,?)').run(id,intent);},
   getPaymentIntent(id){return db.prepare('SELECT intent FROM gw_stripe_payments WHERE order_id=?').get(id)?.intent;},
   findByPaymentIntent(intent){return map(db.prepare('SELECT gw_orders.* FROM gw_orders JOIN gw_stripe_payments ON request_id=order_id WHERE intent=?').get(intent));},

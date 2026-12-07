@@ -16,8 +16,11 @@ before(async()=>{
 after(async()=>{await new Promise(done=>app.close(done));db.close();});
 test('login rechaza origen ajeno y credencial incorrecta',async()=>{
  assert.equal((await post('/api/operators/login',{key},{origin:'https://unrelated.example'})).status,403);
- assert.equal((await post('/api/operators/login',{key:'wrong'})).status,401);
+ assert.equal((await post('/api/operators/login',{key})).status,403);
+ assert.equal((await post('/api/operators/login',{key},{origin,'sec-fetch-site':'same-site'})).status,403);
+ assert.equal((await post('/api/operators/login',{key:'wrong'},{origin})).status,401);
  assert.equal((await fetch(url+'/api/operators/session')).status,401);
+ assert.equal((await fetch(url+'/api/operators/orders',{headers:{authorization:'Bearer '+key}})).status,401);
 });
 test('login protege caja y CRM con cookie segura; salir revoca sesión',async()=>{
  const login=await post('/api/operators/login',{key},{origin});
@@ -28,16 +31,17 @@ test('login protege caja y CRM con cookie segura; salir revoca sesión',async()=
  assert.equal((await fetch(url+'/api/operators/session',{headers})).status,200);
  assert.equal((await fetch(url+'/api/operators/orders',{headers:{...headers,'sec-fetch-site':'same-site'}})).status,403);
  assert.equal((await fetch(url+'/api/operators/orders',{headers:{cookie:cookie+'; '+cookie}})).status,401);
- const sale=await post('/api/operators/sales',{
-  requestId:randomUUID(),items:[{id:'fresa',quantity:1},{id:'chocolate',quantity:1}],cash:25000
- },headers);
+ const saleBody={requestId:randomUUID(),items:[{id:'fresa',quantity:1},{id:'chocolate',quantity:1}],cash:25000};
+ assert.equal((await post('/api/operators/sales',saleBody,headers)).status,403);
+ assert.equal((await post('/api/operators/logout',{},headers)).status,403);
+ const sale=await post('/api/operators/sales',saleBody,{...headers,origin,'sec-fetch-site':'same-origin'});
  assert.equal(sale.status,200);
  const order=await sale.json();
  assert.equal(order.total,20000);
  assert.equal(order.details.change,5000);
  const list=await fetch(url+'/api/operators/orders',{headers});
  assert.equal((await list.json()).orders[0].folio,order.folio);
- const logout=await post('/api/operators/logout',{},headers);
+ const logout=await post('/api/operators/logout',{},{...headers,origin});
  assert.equal(logout.status,200);
  assert.match(logout.headers.get('set-cookie'),/Max-Age=0/);
  assert.equal((await fetch(url+'/api/operators/orders',{headers})).status,401);

@@ -5,7 +5,7 @@ import {openStore} from '../store.mjs';
 import {makeServer} from '../server.mjs';
 
 const key='operator-test-key-fixture',secret='whsec_testfixture';
-const authorization='Bearer '+key,now=()=>Math.floor(Date.now()/1000);
+const now=()=>Math.floor(Date.now()/1000);
 const stubId=(prefix)=>prefix+randomUUID().replaceAll('-','');
 const json=(data,status=200)=>new Response(JSON.stringify(data),{status});
 
@@ -50,7 +50,8 @@ async function fixture(t,{stripeKey='sk_test_fixture'}={}){
  t.after(async()=>{await new Promise(resolve=>app.close(resolve));db.close();});
  const base='http://127.0.0.1:'+app.address().port;
  const post=(p,b,h={})=>fetch(base+p,{method:'POST',headers:{'content-type':'application/json',...h},body:JSON.stringify(b)});
- const ops={authorization};
+ const origin='https://garden.example',login=await post('/api/operators/login',{key},{origin});
+ assert.equal(login.status,200);const ops={cookie:login.headers.get('set-cookie').split(';')[0],origin};
  function order({source='web',payment='paid',total=9500,legacy=false}={}){
   const pi=stubId('pi_'),session=stubId('cs_test_');
   const o=db.put({request_id:randomUUID(),folio:randomUUID(),fingerprint:'test',source,payment,created:new Date().toISOString(),fulfillment:'pickup',total_minor:total,details:{pi}});

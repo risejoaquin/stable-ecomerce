@@ -6,13 +6,16 @@ import {catalog,quote,validRequestId} from './domain.mjs';
 import {openStore} from './store.mjs';
 import {makeStripeRefunds} from './refunds.mjs';
 import {makeOperatorAuth} from './operators-auth.mjs';
-import {validZernio,processZernio,startZernioOutbox} from './instagram.mjs';
+import {validZernio,processZernio,startZernioOutbox,isZernioPilotReady,validZernioEnvelope} from './instagram.mjs';
 const urls={'/caja':['index.html','text/html; charset=utf-8'],'/':['index.html','text/html; charset=utf-8'],'/app.mjs':['app.mjs','text/javascript; charset=utf-8'],'/style.css':['style.css','text/css; charset=utf-8']};
 const clean=(x,max)=>typeof x==='string'?x.trim().replace(/\s+/g,' ').slice(0,max):'';
-const err=(status,message)=>Object.assign(new Error(message),{status});
+const err=(status,message,extra={})=>Object.assign(new Error(message),{status,...extra});
 const digest=x=>createHash('sha256').update(x).digest();
 const same=(a,b)=>typeof a==='string'&&typeof b==='string'&&timingSafeEqual(digest(a),digest(b));
-const publicOrder=o=>({folio:o.folio,payment:o.payment,total:o.total_minor,source:o.source,created:o.created});
+const stripeSessionId=id=>typeof id==='string'&&/^cs_test_[a-zA-Z0-9_]+$/.test(id);
+const checkoutStatus=o=>o.payment==='paid'?'paid':o.checkout_state||'open';
+const publicOrder=o=>({folio:o.folio,payment:o.payment,total:o.total_minor,source:o.source,created:o.created,...(o.source==='web'?{checkoutStatus:checkoutStatus(o)}:{})});
+const CHECKOUT_RETRY_WINDOW_MS=23*3600*1000;
 async function jsonBody(req,max=32*1024){
  const chunks=[];let len=0;
  for await(const chunk of req){len+=chunk.length;if(len>max)throw err(413,'Solicitud demasiado grande.');chunks.push(chunk);}
@@ -28,25 +31,76 @@ export function validStripeSignature(raw,header,secret,now=Date.now()){
  return fields.some(([k,v])=>k==='v1'&&same(mac,v));
 }
 export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site='',fetcher=fetch,zernio={}}){
- const canStripe=/^sk_test_/.test(stripeKey)&&/^whsec_/.test(webhookSecret)&&/^https:\/\/[^/]+$/.test(site);
- const igReady=Boolean(zernio.apiKey&&zernio.secret?.length>=20&&zernio.accountId&&(zernio.live||zernio.allowedSender));
+ const canStripe=/^(?:sk|rk)_test_/.test(stripeKey)&&/^whsec_/.test(webhookSecret)&&/^https:\/\/[^/]+$/.test(site);
+ const igReady=isZernioPilotReady(zernio);
  const auth=makeOperatorAuth({operatorKey,site});
  const attempts=new Map();
  const checkOps=req=>auth.check(req);
  const refunds=makeStripeRefunds({db,stripeKey,fetcher});
  const staffOrder=o=>({...publicOrder(o),fulfillment:o.fulfillment,details:o.details,...refunds.summary(o)});
+ function orderView(o){
+  const result=publicOrder(o);
+  if(o.source==='web'&&o.payment==='paid'){
+   const {refundStatus,refundedCents}=refunds.summary(o);
+   return {...result,refundStatus,refundedCents};
+  }
+  return result;
+ }
+ function checkCheckoutState(o){
+  const state=checkoutStatus(o),detail={code:'checkout_'+state,folio:o.folio};
+  if(state==='expired')throw err(409,'La sesión expiró. Puedes volver a iniciar el pago con tu carrito.',detail);
+  if(state==='failed')throw err(409,'Stripe no completó el pago. Puedes volver a iniciar el pago con tu carrito.',detail);
+  if(state==='paid')throw err(409,'Este pedido ya está pagado.',detail);
+  if(state==='processing')throw err(409,'Stripe está procesando este pago. No inicies otro intento para este pedido.',detail);
+ }
+ function sessionMatches(o,s){
+  return stripeSessionId(s?.id)&&s.currency==='mxn'&&s.amount_total===o.total_minor&&s.metadata?.request_id===o.request_id;
+ }
+ function recordCheckout(o,s,state){
+  if(state==='paid'){
+   db.zTransaction(()=>{db.pay(o.request_id,s.id,s.amount_total);refunds.notePaid(o,s.payment_intent);});
+  }else if(o.payment!=='paid')db.checkoutStage(o.request_id,state);
+ }
+ async function stripeCheckoutRequest(path,init={}){
+  let body;
+  try{
+   const res=await fetcher('https://api.stripe.com/v1/checkout/sessions'+path,{...init,headers:{Authorization:'Bearer '+stripeKey,...init.headers},signal:AbortSignal.timeout(10000)});
+   if(!res.ok)throw Error('Stripe no disponible');
+   body=await res.json();
+  }catch{throw err(502,'Stripe de prueba no respondió. Reintenta el mismo pedido.',{code:'checkout_retry'});}
+  return body;
+ }
+ function checkoutUrl(o,s){
+  if(s?.livemode!==false||!sessionMatches(o,s)||(o.stripe_session&&o.stripe_session!==s.id))throw err(502,'No se pudo verificar la sesión de Stripe de prueba.');
+  if(!o.stripe_session&&db.checkout(o.request_id,s.id).stripe_session!==s.id)throw err(409,'Referencia de pago diferente.');
+  if(s.payment_status==='paid')recordCheckout(o,s,'paid');
+  else if(s.status==='expired'&&s.payment_status==='unpaid')recordCheckout(o,s,'expired');
+  else if(s.status==='complete'&&s.payment_status==='unpaid')recordCheckout(o,s,'processing');
+  checkCheckoutState(db.get(o.request_id));
+  let url;
+  try{url=new URL(s.url);}catch{throw err(502,'La sesión de prueba no está disponible.');}
+  if(s.status!=='open'||s.payment_status!=='unpaid'||url.origin!=='https://checkout.stripe.com'||url.username||url.password)throw err(502,'La sesión de prueba no es válida.');
+  return url.href;
+ }
  async function checkout(o){
+  checkCheckoutState(o);
+  // Reuse the known session by querying Stripe, not by replaying a create request.
+  if(o.stripe_session){
+   if(!stripeSessionId(o.stripe_session))throw err(502,'La sesión de prueba no es válida.');
+   const s=await stripeCheckoutRequest('/'+encodeURIComponent(o.stripe_session));
+   return checkoutUrl(o,s);
+  }
+  // Stripe may discard an idempotency key after 24 hours. An old unknown attempt must not recreate a session.
+  if(Date.now()-Date.parse(o.created)>=CHECKOUT_RETRY_WINDOW_MS)throw err(409,'El intento anterior requiere revisión. No se abrirá otro pago automáticamente.',{code:'checkout_retry_window_closed',folio:o.folio});
   const data=new URLSearchParams({mode:'payment',success_url:site+'/?pedido='+o.folio,cancel_url:site+'/?cancelado=1','metadata[request_id]':o.request_id});
+  // Checkout uses the sandbox Dashboard’s eligible payment-method configuration.
   const items=[...o.details.lines,...(o.details.delivery?[{name:'Entrega a domicilio',unit:o.details.delivery,quantity:1}]:[])];
   items.forEach((v,i)=>{const k='line_items['+i+']';data.set(k+'[price_data][currency]','mxn');data.set(k+'[price_data][product_data][name]',v.name);data.set(k+'[price_data][unit_amount]',v.unit);data.set(k+'[quantity]',v.quantity);});
-  const res=await fetcher('https://api.stripe.com/v1/checkout/sessions',{method:'POST',headers:{Authorization:'Bearer '+stripeKey,'Content-Type':'application/x-www-form-urlencoded','Idempotency-Key':o.request_id},body:data,signal:AbortSignal.timeout(12000)});
-  if(!res.ok)throw err(502,'Stripe de prueba no respondió. Puedes volver a intentar el mismo pedido.');
-  const s=await res.json(); if(typeof s.id!=='string'||!s.id.startsWith('cs_test_')||typeof s.url!=='string'||new URL(s.url).hostname!=='checkout.stripe.com')throw err(502,'La sesión de prueba no es válida.');
-  if(db.checkout(o.request_id,s.id).stripe_session!==s.id)throw err(409,'Referencia de pago diferente.');
-  return s.url;
+  const s=await stripeCheckoutRequest('',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded','Idempotency-Key':o.request_id},body:data});
+  return checkoutUrl(o,s);
  }
  const app=createServer({requestTimeout:18000,headersTimeout:8000},async(req,res)=>{
-  res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','no-referrer');
+  res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('X-Frame-Options','DENY');res.setHeader('Permissions-Policy','camera=(), microphone=(), geolocation=(), payment=()');if(site.startsWith('https://'))res.setHeader('Strict-Transport-Security','max-age=31536000');res.setHeader('Referrer-Policy','no-referrer');
   res.setHeader('Content-Security-Policy',"default-src 'self'; base-uri 'none'; frame-ancestors 'none'; object-src 'none'; form-action 'self'");
   const respond=(n,v)=>{res.writeHead(n,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(v));};
   try{
@@ -70,24 +124,30 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
     const refund=await refunds.start(o,body.requestId,amount);
     return respond(200,{refund,order:staffOrder(o)});
    }
-   if(m==='GET'&&/^\/api\/status\/[a-f\d-]{36}$/i.test(p)){const o=db.folio(p.split('/').at(-1));if(!o)throw err(404,'Pedido no localizado.');return respond(200,publicOrder(o));}
+   if(m==='GET'&&/^\/api\/status\/[a-f\d-]{36}$/i.test(p)){const o=db.folio(p.split('/').at(-1));if(!o)throw err(404,'Pedido no localizado.');return respond(200,orderView(o));}
    if(m==='POST'&&p==='/webhooks/zernio'){
     if(!igReady)throw err(503,'Instagram no configurado.');
     const {body,raw}=await jsonBody(req,128*1024);
     if(!validZernio(raw,req.headers['x-zernio-signature'],zernio.secret))throw err(401,'Firma Zernio no válida.');
-    if(body?.id!==req.headers['x-zernio-event-id']||body?.event!==req.headers['x-zernio-event'])throw err(400,'Encabezados Zernio inválidos.');
+    if(!validZernioEnvelope(body,req.headers))throw err(400,'Encabezados Zernio inválidos.');
     return respond(200,{ok:true,...processZernio({db,body,...zernio})});
    }
    if(m==='POST'&&p==='/webhooks/stripe'){
     const {body,raw}=await jsonBody(req,128*1024);
     if(!canStripe||!validStripeSignature(raw,req.headers['stripe-signature'],webhookSecret))throw err(400,'Evento Stripe inválido.');
     const s=body?.data?.object;
-    if(body?.livemode===false&&['checkout.session.completed','checkout.session.async_payment_succeeded'].includes(body.type)&&s?.payment_status==='paid'&&s.currency==='mxn'&&validRequestId(s.metadata?.request_id)){
+    if(body?.livemode===false&&s?.livemode!==true&&['checkout.session.completed','checkout.session.async_payment_succeeded','checkout.session.async_payment_failed','checkout.session.expired'].includes(body.type)&&stripeSessionId(s?.id)&&validRequestId(s.metadata?.request_id)){
      const o=db.get(s.metadata.request_id);
-     // Retry instead of losing a payment if the event arrives before we persist the session.
-     if(o?.source==='web'&&!o.stripe_session)throw err(503,'Reintentar evento.');
-     if(o?.source==='web'&&typeof s.id==='string'&&s.id.startsWith('cs_test_')&&o.stripe_session===s.id&&o.total_minor===s.amount_total){
-      db.zTransaction(()=>{db.pay(o.request_id,s.id,s.amount_total);refunds.notePaid(o,s.payment_intent);});
+     if(o?.source==='web'&&sessionMatches(o,s)){
+      // Retry an authentic matching event that arrives before we persist the session.
+      if(!o.stripe_session)throw err(503,'Reintentar evento.');
+      if(o.stripe_session===s.id){
+       if(s.payment_status==='paid'&&['checkout.session.completed','checkout.session.async_payment_succeeded'].includes(body.type))recordCheckout(o,s,'paid');
+       else if(s.payment_status==='unpaid'){
+        const state={'checkout.session.completed':'processing','checkout.session.async_payment_failed':'failed','checkout.session.expired':'expired'}[body.type];
+        if(state)recordCheckout(o,s,state);
+       }
+      }
      }
     }
     if(body?.livemode===false&&['refund.created','refund.updated','refund.failed'].includes(body.type))refunds.fromEvent(s,body.created);
@@ -118,14 +178,14 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
    }
    if(m==='GET'&&urls[p]){const [f,mime]=urls[p];const buf=await readFile(new URL('./public/'+f,import.meta.url));res.writeHead(200,{'Content-Type':mime,'Cache-Control':f==='index.html'?'no-store':'no-cache'});res.end(p==='/caja'?buf.toString('utf8').replace('data-page="store"','data-page="pos"'):buf);return;}
    return respond(404,{error:'Ruta no encontrada.'});
-  }catch(e){return respond(e.status??500,{error:e.status?e.message:'No se pudo completar la solicitud.'});}
+  }catch(e){return respond(e.status??500,{error:e.status?e.message:'No se pudo completar la solicitud.',...(e.code&&e.status?{code:e.code}:{}),...(e.folio&&e.status?{folio:e.folio}:{})});}
  });
- const stop=igReady?startZernioOutbox({db,apiKey:zernio.apiKey,fetcher}):()=>{};
+ const stop=igReady?startZernioOutbox({db,apiKey:zernio.apiKey,accountId:zernio.accountId,fetcher}):()=>{};
  app.once('close',stop);return app;
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  const db=openStore(process.env.GW_DB_PATH||'./data/garden.sqlite');
- const app=makeServer({db,operatorKey:process.env.GW_OPERATOR_KEY,stripeKey:process.env.GW_STRIPE_TEST_KEY,webhookSecret:process.env.GW_STRIPE_WEBHOOK_SECRET,site:process.env.GW_PUBLIC_URL,zernio:{secret:process.env.GW_ZERNIO_WEBHOOK_SECRET,apiKey:process.env.GW_ZERNIO_API_KEY,accountId:process.env.GW_ZERNIO_ACCOUNT_ID,allowedSender:process.env.GW_ZERNIO_TEST_SENDER_ID,live:process.env.GW_ZERNIO_LIVE==='true'}});
+ const app=makeServer({db,operatorKey:process.env.GW_OPERATOR_KEY,stripeKey:process.env.GW_STRIPE_TEST_KEY,webhookSecret:process.env.GW_STRIPE_WEBHOOK_SECRET,site:process.env.GW_PUBLIC_URL,zernio:{secret:process.env.GW_ZERNIO_WEBHOOK_SECRET,apiKey:process.env.GW_ZERNIO_API_KEY,accountId:process.env.GW_ZERNIO_ACCOUNT_ID,profileId:process.env.GW_ZERNIO_PROFILE_ID,allowedSender:process.env.GW_ZERNIO_TEST_SENDER_ID}});
  app.listen(Number(process.env.PORT||3000),'0.0.0.0',()=>console.log('Garden Waffle listo'));
  process.once('SIGTERM',()=>app.close(()=>{db.close();process.exit(0);}));
 }
