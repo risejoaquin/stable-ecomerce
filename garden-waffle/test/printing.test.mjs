@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {runInNewContext} from 'node:vm';
-import {randomUUID} from 'node:crypto';
+import {randomUUID,webcrypto} from 'node:crypto';
 import {catalog} from '../domain.mjs';
 
 class Element {
@@ -13,7 +13,7 @@ class Element {
  addEventListener(type,handler){this.handlers.set(type,handler);}
  setAttribute(name,value){this[name]=value;}
  removeAttribute(name){delete this[name];}
- focus(){}
+ focus(){this.focused=true;}
  async fire(type){return this.handlers.get(type)?.({currentTarget:this,submitter:this,preventDefault(){}});}
  text(){return [this.textContent,...this.children.flatMap(node=>node.text())].filter(Boolean);}
  find(predicate){return predicate(this)?this:this.children.map(node=>node.find(predicate)).find(Boolean);}
@@ -76,13 +76,13 @@ async function pilotPage(page,search,read){
  const [html,js]=await Promise.all(['index.html','app.mjs'].map(name=>readFile(new URL('../public/'+name,import.meta.url),'utf8')));
  const tree=new Map([...html.matchAll(/<(\w+)[^<>]*?\bid="([^"]+)"/g)].map(([,tag,id])=>[id,new Element(tag)]));
  const get=id=>tree.get(id),document={body:{dataset:{page}},getElementById:get,createElement:tag=>new Element(tag)};
- const requests=[],location={search};
+ const requests=[],location={search,assign(url){this.destination=url;}};
  const fetch=async(path,options)=>{
   requests.push(path);const data=await read(path,options);
   return data?.httpError?{ok:false,status:data.httpError,json:async()=>({error:data.error,code:data.code})}:{ok:true,json:async()=>data};
  };
  await runInNewContext('(async()=>{"use strict";\n'+js+'\n})()',{
-  document,window:{addEventListener(){}},fetch,location,URL,URLSearchParams,crypto:{randomUUID}
+  document,window:{addEventListener(){}},fetch,location,URL,URLSearchParams,TextEncoder,crypto:{randomUUID,subtle:webcrypto.subtle}
  },{filename:'public/app.mjs'});
  await new Promise(setImmediate);
  return {get,requests,location};
@@ -286,10 +286,39 @@ test('Carrito: dibuja iconos con contraste, controla el límite y quita la últi
  assert.equal(add().children[0].className,'cart-qty-icon plus');
  assert.equal(add().children[0]['aria-hidden'],'true');
  await add().fire('click');
- assert.equal(add().disabled,true);assert.match(cart.text().join(' '),/190\.00/);
+ assert.equal(add().disabled,true);assert.equal(reduce().focused,true);assert.match(cart.text().join(' '),/190\.00/);
  await reduce().fire('click');
  assert.equal(add().disabled,false);assert.match(cart.text().join(' '),/95\.00/);
  await remove().fire('click');
  assert.equal(page.get('count').textContent,0);assert.equal(page.get('checkout').disabled,true);
- assert.match(cart.text().join(' '),/Tu carrito está vacío/);
+ assert.match(cart.text().join(' '),/Tu carrito está vacío/);assert.equal(cart.focused,true);
+});
+
+test('Tienda: si falla actualizar un precio, reintentar actualización nunca abre Checkout',async()=>{
+ let catalogs=0;const attempts=[];
+ const page=await pilotPage('store','',(path,options)=>{
+  if(path==='/api/catalog'){
+   catalogs++;
+   if(catalogs===2)return {httpError:503,error:'Temporal'};
+   return {catalog:[{...catalog[0],cents:catalogs===1?9500:11000}],stripe:true};
+  }
+  if(path==='/api/checkout'){
+   attempts.push(JSON.parse(options.body));
+   if(attempts.length===1)return {httpError:409,code:'menu_price_changed',error:'El precio cambió.'};
+   return {folio:randomUUID(),url:'https://checkout.stripe.com/c/pay/cs_test_fixture'};
+  }
+  throw Error('Solicitud inesperada');
+ });
+ await page.get('products').find(n=>n.textContent==='Agregar al carrito').fire('click');
+ page.get('mode').value='pickup';page.get('customer').value='Prueba';
+ await page.get('order').fire('submit');
+ assert.equal(attempts.length,1);assert.equal(attempts[0].expectedUnits.fresa,9500);
+ assert.equal(page.get('checkout').textContent,'Actualizar menú');assert.equal(page.get('checkout').formNoValidate,true);
+ assert.equal(page.location.destination,undefined);assert.equal(page.get('count').textContent,1);
+ await page.get('order').fire('submit');
+ assert.equal(attempts.length,1);assert.equal(page.get('checkout').textContent,'Continuar con Stripe');
+ assert.match(page.get('totals').text().join(' '),/110\.00/);
+ await page.get('order').fire('submit');
+ assert.equal(attempts.length,2);assert.equal(attempts[1].expectedUnits.fresa,11000);
+ assert.equal(page.location.destination,'https://checkout.stripe.com/c/pay/cs_test_fixture');
 });

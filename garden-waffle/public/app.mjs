@@ -11,7 +11,7 @@ async function api(path,{body}={}){
 const cart=new Map(),b=$('checkout'),msg=$('web-message');
 const isStore=document.body.dataset.page==='store',cartStorage='gw-cart-v1';
 let checkoutFolio=null,checkoutIntent=null,checkoutBusy=false,checkoutHeld=false;
-let products=[],stripe=false,ordersOpen=true,pickupAddress='';
+let products=[],stripe=false,ordersOpen=true,pickupAddress='',cartNeedsRefresh=false;
 let trackingFolio=null,trackingEpoch=0;
 const validFolio=value=>typeof value==='string'&&/^[a-f0-9-]{36}$/i.test(value);
 const fulfillmentLabels={awaiting_payment:'En espera de pago',received:'Recibido',preparing:'En preparación',ready_pickup:'Listo para recoger',out_for_delivery:'En reparto',completed:'Completado'};
@@ -158,6 +158,10 @@ function paintCatalog(){
 }
 function expectedUnits(lines){return Object.fromEntries(lines.map(({id})=>[id,products.find(p=>p.id===id)?.cents]));}
 function items(){return [...cart].map(([id,quantity])=>({id,quantity}));}
+async function refreshCartMenu(){
+ const snapshot=await api('/api/catalog');
+ products=snapshot.catalog;stripe=snapshot.stripe;ordersOpen=snapshot.ordersOpen!==false;cartNeedsRefresh=false;paintCatalog();
+}
 function detail(p){
  const panel=$('detail'),d=$('product-detail'),h=el('h2',productTitle(p));h.id='detail-title';
  const add=button('Agregar al carrito',()=>{adjust(p.id,1);d.close();});
@@ -187,21 +191,22 @@ function showTicket(order,{reprint=false}={}){
  t.hidden=false;t.replaceChildren(...rows,actions);
 }
 window.addEventListener('afterprint',()=>{const r=$('print-receipt');r.hidden=true;r.replaceChildren();});
-function adjust(id,offset){
+function adjust(id,offset,focusCartControl){
  const current=cart.get(id)??0,n=current+offset,limit=productLimit(products.find(p=>p.id===id));
  if(offset>0&&n>limit){msg.textContent=limit===0?'Ese producto está agotado.':'No puedes agregar más piezas de ese producto.';return;}
- if(n<=0)cart.delete(id);else cart.set(id,n);saveCart();render();
+ if(n<=0)cart.delete(id);else cart.set(id,n);saveCart();render(focusCartControl);
 }
 function basketAboveAvailability(basket){return [...basket].some(([id,n])=>n>productLimit(products.find(p=>p.id===id)));}
 function row(left,right){const d=el('div','','row');d.append(el('span',left),el('strong',right));return d;}
-function render(){
+function render(focusCartControl){
  const out=$('lines');out.replaceChildren();
- let subtotal=0,count=0;
+ let subtotal=0,count=0,restoreControl;
  for(const [id,n] of cart){const p=products.find(x=>x.id===id);if(!p)continue;subtotal+=p.cents*n;count+=n;const r=row(p.name+' × '+n,money(p.cents*n)), controls=el('div','','cart-qty');
   for(const [action,offset] of [['minus',-1],['plus',1]]){
-   const bt=button('',()=>adjust(id,offset)),icon=el('span','','cart-qty-icon '+action);icon.setAttribute('aria-hidden','true');
+   const bt=button('',()=>adjust(id,offset,{id,action})),icon=el('span','','cart-qty-icon '+action);icon.setAttribute('aria-hidden','true');
    bt.className='cart-qty-button';bt.append(icon);bt.disabled=offset>0&&n>=productLimit(p);
    bt.setAttribute('aria-label',(offset<0?(n===1?'Quitar ':'Reducir '):'Agregar ')+p.name);controls.append(bt);
+   if(focusCartControl?.id===id&&!bt.disabled&&(!restoreControl||action===focusCartControl.action))restoreControl=bt;
   }
   r.className+=' cart-line';r.append(controls);out.append(r);}
  if(!count)out.append(el('p','Tu carrito está vacío.'));
@@ -211,7 +216,11 @@ function render(){
  $('count').textContent=count;
  $('totals').replaceChildren(row('Subtotal',money(subtotal)),row('Envío',money(delivery?4000:0)),row('Total',money(subtotal+(delivery?4000:0))));
  $('shop-paused').hidden=ordersOpen;
- b.disabled=!ordersOpen||!stripe||!count||checkoutHeld||checkoutBusy||basketAboveAvailability(cart);
+ b.disabled=!ordersOpen||!stripe||!count||checkoutHeld||checkoutBusy||(!cartNeedsRefresh&&basketAboveAvailability(cart));
+ b.textContent=cartNeedsRefresh?'Actualizar menú':'Continuar con Stripe';
+ b.formNoValidate=cartNeedsRefresh;
+ if(focusCartControl){out.tabIndex=-1;(restoreControl??out).focus();}
+
 }
 try{
  const data=await api('/api/catalog');products=data.catalog;stripe=data.stripe;ordersOpen=data.ordersOpen!==false;
@@ -228,8 +237,13 @@ render();
 $('tracking-refresh').addEventListener('click',refreshTracking);
 $('order').addEventListener('input',()=>{saveCart();render();});
 $('order').addEventListener('submit',async e=>{
- e.preventDefault();if(!ordersOpen||checkoutBusy||checkoutHeld||basketAboveAvailability(cart))return;checkoutBusy=true;render();
+ e.preventDefault();if(!ordersOpen||checkoutBusy||checkoutHeld||(!cartNeedsRefresh&&basketAboveAvailability(cart)))return;checkoutBusy=true;render();
  try{
+  if(cartNeedsRefresh){
+   try{await refreshCartMenu();msg.textContent='Menú actualizado. Revisa tu carrito antes de continuar.';}
+   catch{msg.textContent='No se pudo actualizar el menú. Tu carrito se conserva y no se inició ningún pago.';}
+   return;
+  }
   const payload={items:items().sort((a,b)=>a.id.localeCompare(b.id)),mode:$('mode').value,name:$('customer').value.trim(),address:$('mode').value==='delivery'?$('address').value.trim():''};
   const requestId=await checkoutId(payload);
   const data=await api('/api/checkout',{body:{requestId,...payload,expectedUnits:expectedUnits(payload.items)}});
@@ -237,7 +251,11 @@ $('order').addEventListener('submit',async e=>{
  }catch(error){
   msg.textContent=error.message;
   if(error.code==='store_closed')ordersOpen=false;
-  if(['inventory_unavailable','menu_price_changed'].includes(error.code)){try{products=(await api('/api/catalog')).catalog;paintCatalog();}catch{} }
+  if(['inventory_unavailable','menu_price_changed'].includes(error.code)){
+   cartNeedsRefresh=true;
+   try{await refreshCartMenu();}
+   catch{msg.textContent='Cambió el menú y no se pudo actualizar. Tu carrito se conserva y no se inició ningún pago.';}
+  }
   if(['checkout_expired','checkout_failed'].includes(error.code)){
    checkoutIntent=null;checkoutFolio=null;saveCart();
   }else if(['checkout_processing','checkout_paid','checkout_retry_window_closed'].includes(error.code)&&validFolio(error.folio)){
