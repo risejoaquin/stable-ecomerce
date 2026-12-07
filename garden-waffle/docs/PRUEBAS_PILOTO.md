@@ -25,3 +25,13 @@ Ejecución reproducible: Node 24, `npm run build && npm test`. Las pruebas local
 3. En papel, comprueba que se vea la barra vertical de ambos extremos, que se lea «Canción · Café», que el nombre largo no tape el importe y que aparezcan completos «$210.50» y «FIN DE PRUEBA». Si no imprime, distingue «no llegó a la cola», «quedó atorado» y «salió con defecto».
 4. Abre una venta de prueba existente y selecciona «Reimprimir copia». Verifica el mismo folio, total y cambio; no debe aparecer una venta adicional. Una impresión manual aprobada no acredita la impresión automática.
 5. Registra fecha, versión desplegada, impresora, resultado y foto de la hoja de calibración. Para evidencia compartida usa la calibración ficticia, no tickets con datos personales.
+
+## Cotejo de Railway sin registrar ventas
+
+Desde la carpeta `garden-waffle` del **mismo commit anunciado por Railway**, ejecuta:
+
+```bash
+node scripts/check-pilot.mjs https://TU-DOMINIO-DE-PRUEBA
+```
+
+Solo hace consultas de lectura: confirma salud, presencia de Caja, catálogo y que datos del operador no se sirvan sin sesión; coteja los bytes de JavaScript y CSS. En el resultado, `stripeTestReady`, `pickupConfigured` y `mapConfigured` describen la configuración, sin certificar pagos, operación o impresión. Si los archivos no coinciden, revisa qué commit está activo en Railway; no fuerces la publicación ni retoques el volumen para corregirlo.
