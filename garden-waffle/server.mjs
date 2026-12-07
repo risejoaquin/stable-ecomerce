@@ -79,26 +79,26 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
    const res=await fetcher('https://api.stripe.com/v1/checkout/sessions'+path,{...init,headers:{Authorization:'Bearer '+stripeKey,...init.headers},signal:AbortSignal.timeout(10000)});
    if(!res.ok)throw Error('Stripe no disponible');
    body=await res.json();
-  }catch{throw err(502,'Stripe de prueba no respondió. Reintenta el mismo pedido.',{code:'checkout_retry'});}
+  }catch{throw err(502,'Stripe no respondió. Reintenta el mismo pedido.',{code:'checkout_retry'});}
   return body;
  }
  function checkoutUrl(o,s){
-  if(s?.livemode!==false||!sessionMatches(o,s)||(o.stripe_session&&o.stripe_session!==s.id))throw err(502,'No se pudo verificar la sesión de Stripe de prueba.');
+  if(s?.livemode!==false||!sessionMatches(o,s)||(o.stripe_session&&o.stripe_session!==s.id))throw err(502,'No se pudo verificar la sesión de pago.');
   if(!o.stripe_session&&db.checkout(o.request_id,s.id).stripe_session!==s.id)throw err(409,'Referencia de pago diferente.');
   if(s.payment_status==='paid')recordCheckout(o,s,'paid');
   else if(s.status==='expired'&&s.payment_status==='unpaid')recordCheckout(o,s,'expired');
   else if(s.status==='complete'&&s.payment_status==='unpaid')recordCheckout(o,s,'processing');
   checkCheckoutState(db.get(o.request_id));
   let url;
-  try{url=new URL(s.url);}catch{throw err(502,'La sesión de prueba no está disponible.');}
-  if(s.status!=='open'||s.payment_status!=='unpaid'||url.origin!=='https://checkout.stripe.com'||url.username||url.password)throw err(502,'La sesión de prueba no es válida.');
+  try{url=new URL(s.url);}catch{throw err(502,'La sesión de pago no está disponible.');}
+  if(s.status!=='open'||s.payment_status!=='unpaid'||url.origin!=='https://checkout.stripe.com'||url.username||url.password)throw err(502,'La sesión de pago no es válida.');
   return url.href;
  }
  async function checkout(o){
   checkCheckoutState(o);
   // Reuse the known session by querying Stripe, not by replaying a create request.
   if(o.stripe_session){
-   if(!stripeSessionId(o.stripe_session))throw err(502,'La sesión de prueba no es válida.');
+   if(!stripeSessionId(o.stripe_session))throw err(502,'La sesión de pago no es válida.');
    const s=await stripeCheckoutRequest('/'+encodeURIComponent(o.stripe_session));
    return checkoutUrl(o,s);
   }
@@ -211,7 +211,7 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
     checkOps(req);
     if(req.headers['sec-fetch-site']==='cross-site')throw err(403,'Solicitud de otro sitio rechazada.');
     if(!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type']??''))throw err(415,'Se espera JSON.');
-    if(!canStripe)throw err(503,'Stripe de prueba aún no está conectado.');
+    if(!canStripe)throw err(503,'El pago en línea no está disponible.');
     const o=db.folio(refundRoute[1]);if(!o)throw err(404,'Pedido no localizado.');
     const {body}=await jsonBody(req);
     if(refundRoute[2]){await refunds.sync(o);return respond(200,{order:staffOrder(o)});}
@@ -258,12 +258,12 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
     let a=attempts.get(ip);if(!a||now>a.until){a={until:now+60000,n:0};attempts.set(ip,a);}
     if(++a.n>90)throw err(429,'Intenta de nuevo en un minuto.');
     const pos=p.endsWith('/sales');if(pos)checkOps(req);
-    if(!pos&&!canStripe)throw err(503,'Stripe de prueba aún no está conectado.');
+    if(!pos&&!canStripe)throw err(503,'El pago en línea no está disponible.');
     const {body}=await jsonBody(req);
     if(!body||!validRequestId(body.requestId))throw err(400,'Identificador de pedido inválido.');
     const mode=pos?'pickup':body.mode;
     const name=pos?'Mostrador':clean(body.name,80),address=mode==='delivery'?clean(body.address,170):'';
-    if(!name||(mode==='delivery'&&!address))throw err(400,'Completa los datos de prueba.');
+    if(!name||(mode==='delivery'&&!address))throw err(400,'Completa los datos del pedido.');
     const cash=pos?body.cash:null;
     const source=pos?'pos':'web';
     const o=db.zTransaction(()=>{

@@ -59,7 +59,7 @@ export function processZernio({db,body,profileId,accountId,allowedSender,now=Dat
   };
   let response;
   if(parsed.action==='menu'){
-   response='Menú de prueba: '+menu.map(x=>x.name+' '+mx(x.cents)+(unavailable(x.id,1)?' (agotado)':'')).join(' · ')+'. '+form;
+   response='Menú: '+menu.map(x=>x.name+' '+mx(x.cents)+(unavailable(x.id,1)?' (agotado)':'')).join(' · ')+'. '+form;
   } else if(parsed.action==='draft'){
    const {product,qty,mode,name,address}=parsed;
    if(!product||!Number.isInteger(qty)||qty<1||qty>10||!mode||!name||(mode==='delivery'&&!address))response=form;
@@ -67,7 +67,7 @@ export function processZernio({db,body,profileId,accountId,allowedSender,now=Dat
    else{
     const q=quote([{id:product.id,quantity:qty}],mode,{products:menu}),token=randomUUID().slice(0,8);
     db.zSaveDraft(key,token,sent,now+1800000,{mode,details:{...q,name,address:mode==='delivery'?address:'',cash:null,change:null}});
-    response=qty+' × '+product.name+' · '+(mode==='delivery'?'Entrega '+mx(q.delivery):'Recoger')+' · Total '+mx(q.total)+'. Si está bien, responde CONFIRMO '+token+'. Es una prueba y no se hará ningún cobro.';
+    response=qty+' × '+product.name+' · '+(mode==='delivery'?'Entrega '+mx(q.delivery):'Recoger')+' · Total '+mx(q.total)+'. Si está bien, responde CONFIRMO '+token+'. No se hará ningún cobro.';
    }
   }else if(!prior||prior.token!==parsed.token||prior.expires<now){
    response='No tengo una cotización activa para ese código. '+form;
@@ -80,7 +80,7 @@ export function processZernio({db,body,profileId,accountId,allowedSender,now=Dat
   }else{
    const req=randomUUID(),folio=randomUUID(),q=prior.data.details,ord=db.put({request_id:req,folio,fingerprint:event,source:'instagram',payment:'unpaid',created:new Date(now).toISOString(),fulfillment:prior.data.mode,total_minor:q.total,details:q});
    db.zConfirm(key,ord.folio,sent);
-   response='Pedido de prueba registrado. Folio '+ord.folio.slice(0,8)+'. No se ha marcado como pagado.';
+   response='Pedido simulado registrado. Folio '+ord.folio.slice(0,8)+'. No se ha marcado como pagado.';
   }
   db.zQueue(event,accountId,conv,response,Math.min(now+1800000,sent+86300000));
   return {queued:true};

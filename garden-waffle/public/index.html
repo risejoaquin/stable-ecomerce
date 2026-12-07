@@ -1,28 +1,28 @@
-<!doctype html><html lang="es-MX"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Garden Waffle · Tienda de prueba</title><meta name="robots" content="noindex, nofollow"><link rel="stylesheet" href="/style.css"><script type="module" src="/app.mjs"></script></head>
-<body data-page="store"><div class="bar">PILOTO · MENÚ ILUSTRATIVO · NO SE ACEPTAN COMPRAS REALES</div>
+<!doctype html><html lang="es-MX"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Garden Waffles · Menú y pedidos</title><meta name="robots" content="noindex, nofollow"><link rel="stylesheet" href="/style.css"><script type="module" src="/app.mjs"></script></head>
+<body data-page="store">
 <header><nav><a href="#menu">Menú</a></nav><a class="logo" href="/">Garden Waffles<small>EL SABOR CASERO</small></a><a id="cart-link" href="#carrito">Carrito <span id="count">0</span><span id="cart-link-total" hidden></span></a></header>
 <main>
-<section class="hero storefront"><div class="hero-copy"><div class="eyebrow">HECHOS PARA EL ANTOJO</div><h1>Un waffle,<br>tu antojo,<br><em>tu momento.</em></h1><p>Explora el menú de prueba, elige tu favorito y revisa el total antes de hacer el pedido.</p><a class="btn" href="#menu">Ver el menú</a></div><div class="hero-brand"><img class="hero-brand-mark" src="/brand/garden-waffles.png" width="371" height="378" alt="Garden Waffles · El sabor casero" fetchpriority="high"></div></section>
+<section class="hero storefront"><div class="hero-copy"><div class="eyebrow">HECHOS PARA EL ANTOJO</div><h1>Un waffle,<br>tu antojo,<br><em>tu momento.</em></h1><p>Conoce nuestro menú de waffles dulces y salados y elige tu favorito.</p><a class="btn" href="#menu">Ver el menú</a></div><div class="hero-brand"><img class="hero-brand-mark" src="/brand/garden-waffles.png" width="371" height="378" alt="Garden Waffles · El sabor casero" fetchpriority="high"></div></section>
 <section id="menu" class="section storefront"><div class="eyebrow">ELIGE TU FAVORITO</div><h2>Todos los waffles</h2><p class="menu-photo-note">Fotos ilustrativas. La presentación real puede variar.</p><div id="products" class="cards"></div></section>
 <section id="recoger" class="section storefront" aria-labelledby="pickup-title">
 <div class="pickup-card"><div class="eyebrow">PUNTO DE RECOGIDA</div><h2 id="pickup-title">Recoge en Empalme</h2>
-<p class="pickup-note">Ubicación mostrada para el piloto. No hay pedidos reales ni atención en el local desde este sitio.</p>
-<address id="pickup-address" hidden></address><p id="pickup-unavailable" hidden>La dirección de recogida aún no está configurada para esta prueba.</p>
+<p class="pickup-note">Consulta la ubicación y abre Google Maps para ver cómo llegar.</p>
+<address id="pickup-address" hidden></address><p id="pickup-unavailable" hidden>La dirección de recogida aún no está disponible.</p>
 <iframe id="pickup-map" class="pickup-map" title="Mapa del punto de recogida de Garden Waffle" width="600" height="320" loading="lazy" referrerpolicy="strict-origin-when-cross-origin" hidden></iframe>
 <a id="pickup-directions" class="btn" target="_blank" rel="noopener noreferrer" hidden>Cómo llegar en Google Maps</a>
 </div></section>
 <section id="seguimiento" class="section storefront" aria-labelledby="tracking-title" hidden>
-<div class="tracking-card"><div class="eyebrow">SEGUIMIENTO DEL PILOTO</div><h2 id="tracking-title">Estado del pedido</h2>
+<div class="tracking-card"><div class="eyebrow">SEGUIMIENTO</div><h2 id="tracking-title">Estado del pedido</h2>
 <p id="tracking-folio" class="tracking-folio"></p>
 <div id="tracking-steps" aria-label="Etapas del pedido"></div>
 <p id="tracking-state" class="tracking-state" role="status"></p>
 <div class="tracking-actions"><button id="tracking-refresh" class="outline" type="button">Actualizar estado</button>
 <a id="tracking-directions" class="outline" href="#recoger" hidden>Ver punto de recogida</a></div></div>
 </section>
-<section id="carrito" class="section checkout storefront"><div><div class="eyebrow">TU PEDIDO</div><h2>Tu carrito</h2><div id="lines"></div></div><form id="order"><h3>Termina tu pedido</h3><label>Modalidad<select id="mode"><option value="pickup">Recoger</option><option value="delivery">Entrega a domicilio</option></select></label><p id="pickup-checkout" class="pickup-inline" hidden><a href="#recoger">Ver punto de recogida</a></p><label>Nombre de prueba<input id="customer" maxlength="80" required autocomplete="off"></label><label id="address-label" hidden>Dirección ficticia<input id="address" maxlength="170" autocomplete="off"></label><div id="totals"></div><p id="shop-paused" class="message" role="status" hidden>La cocina pausó nuevos pedidos web. Tu carrito se conserva.</p><button class="btn" id="checkout">Continuar con Stripe</button><p id="web-message" class="message" role="status"></p></form></section>
+<section id="carrito" class="section checkout storefront"><div><div class="eyebrow">TU PEDIDO</div><h2>Tu carrito</h2><div id="lines"></div></div><form id="order"><h3>Termina tu pedido</h3><label>Modalidad<select id="mode"><option value="pickup">Recoger</option><option value="delivery">Entrega a domicilio</option></select></label><p id="pickup-checkout" class="pickup-inline" hidden><a href="#recoger">Ver punto de recogida</a></p><label>Tu nombre<input id="customer" maxlength="80" required autocomplete="off"></label><label id="address-label" hidden>Dirección de entrega<input id="address" maxlength="170" autocomplete="off"></label><div id="totals"></div><p id="shop-paused" class="message" role="status" hidden>La cocina pausó nuevos pedidos web. Tu carrito se conserva.</p><p class="pickup-inline">Los cobros reales aún no están habilitados. Usa datos ficticios.</p><button class="btn" id="checkout">Continuar con Stripe</button><p id="web-message" class="message" role="status"></p></form></section>
 <section id="caja" class="section operator" aria-labelledby="ops-title">
 <div class="eyebrow">OPERACIÓN</div><h1 id="ops-title">Caja y pedidos</h1>
-<form id="operator-login" class="ops-login" method="post" action="/api/operators/login"><h2>Acceso de operador</h2><p>Inicia sesión para registrar ventas y consultar pedidos del piloto.</p>
+<form id="operator-login" class="ops-login" method="post" action="/api/operators/login"><h2>Acceso de operador</h2><p>Inicia sesión para registrar ventas y consultar pedidos.</p>
 <label>Llave de operador<input type="password" id="key" required maxlength="300" autocomplete="current-password"></label>
 <button class="btn" id="sign-in" disabled>Entrar a caja</button></form>
 <p id="auth-message" class="message" role="status">Comprobando la sesión…</p>
@@ -52,11 +52,11 @@
       <div id="pos-lines" aria-label="Productos de la venta"></div>
       <div id="pos-total"></div>
       <label>Efectivo recibido (MXN)<input type="number" inputmode="decimal" id="cash" step=".01" min="0" max="100000" required></label>
-      <button class="btn" id="save-sale" disabled>Registrar venta de prueba</button><p id="pos-message" class="message" role="status"></p></form>
+      <button class="btn" id="save-sale" disabled>Registrar venta</button><p id="pos-message" class="message" role="status"></p></form>
       <section class="operator-print ops-card" aria-labelledby="print-title">
         <h3 id="print-title">Comandera térmica</h3>
         <p>El ticket de calibración comprueba el ancho del papel sin registrar una venta.</p>
-        <button id="print-calibration" type="button" class="outline">Imprimir prueba POS-58</button>
+        <button id="print-calibration" type="button" class="outline">Calibrar POS-58</button>
         <details><summary>Configuración del diálogo de impresión</summary>
           <p>Selecciona la POS-58, papel de 58 mm, escala 100 %, márgenes Ninguno y desactiva Encabezados y pies de página. El contenido usa un ancho conservador de 42 mm.</p>
         </details>
@@ -116,7 +116,7 @@
       <p id="kitchen-message" class="message" role="status"></p><div id="kitchen-list"></div>
     </section>
     <section id="inventory" class="ops-card" aria-labelledby="inventory-title" hidden>
-      <div class="eyebrow">EXISTENCIAS DEL PILOTO</div><h2 id="inventory-title">Inventario y recetas</h2>
+      <div class="eyebrow">EXISTENCIAS</div><h2 id="inventory-title">Inventario y recetas</h2>
       <p>Comprueba las existencias, registra movimientos y define qué insumos consume una pieza.</p>
       <button type="button" class="outline" id="inventory-refresh">Actualizar inventario</button>
       <p id="inventory-message" class="message" role="status"></p>
@@ -160,4 +160,4 @@
   </div>
 </div>
 </section>
-</main><footer><strong>Garden Waffle</strong><p>Piloto académico · ITSON Guaymas</p></footer><div id="print-receipt" hidden></div></body></html>
+</main><footer><strong>Garden Waffles</strong><p>El sabor casero · Empalme, Sonora</p></footer><div id="print-receipt" hidden></div></body></html>

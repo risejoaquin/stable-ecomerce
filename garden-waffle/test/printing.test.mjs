@@ -61,7 +61,7 @@ test('POS: calibración y reimpresión solo abren el diálogo y conservan folio 
  assert.ok(sheets[0].includes('Canción · Café'));
  assert.ok(sheets[0].includes('Waffle de pollo con miel picante × 2'));
  assert.ok(sheets[0].includes('$210.50'));
- assert.ok(sheets[0].includes('FIN DE PRUEBA'));
+ assert.ok(sheets[0].includes('FIN DE CALIBRACIÓN'));
  printerUnavailable=true;
  await get('print-calibration').fire('click');
  assert.match(get('print-status').textContent,/No se abrió el diálogo/);
@@ -80,7 +80,7 @@ test('POS: calibración y reimpresión solo abren el diálogo y conservan folio 
  await get('orders').find(n=>n['aria-label']==='Ver pedido 0CA84395').fire('click');
  await get('order-detail').find(n=>n.textContent==='Ver ticket de esta venta').fire('click');
  await get('ticket').find(n=>n.textContent==='Reimprimir copia').fire('click');
- assert.match(sheets[2].join(' '),/TICKET DE PRUEBA · COPIA/);
+ assert.match(sheets[2].join(' '),/TICKET · COPIA/);
  assert.deepEqual(sheets[2].slice(2),sheets[1].slice(2));
  assert.equal(requests.filter(([path,m])=>path==='/api/operators/sales'&&m==='POST').length,1);
 });
@@ -126,7 +126,7 @@ test('Tienda: muestra las dos opciones, enlaza solo la dirección configurada y 
  assert.equal(page.get('tracking-state').textContent,'Listo para recoger');
  assert.equal(page.get('tracking-directions').hidden,false);
  refundStatus='full';await page.get('tracking-refresh').fire('click');
- assert.equal(page.get('tracking-state').textContent,'Pago de prueba reembolsado.');
+ assert.equal(page.get('tracking-state').textContent,'Pago simulado reembolsado.');
  assert.equal(page.get('tracking-directions').hidden,true);
  fulfillment='delivery';fulfillmentStatus='out_for_delivery';refundStatus='none';await page.get('tracking-refresh').fire('click');
  assert.equal(page.get('tracking-state').textContent,'En reparto');
@@ -533,4 +533,11 @@ test('Tienda integra el sello y muestra fotos locales distintas para sus dos waf
  }
  const original=await readFile(new URL('../public/brand/garden-waffles.png',import.meta.url));
  assert.equal(original.toString('ascii',1,4),'PNG');
+});
+
+test('Tienda y Caja usan textos de la operación sin ocultar que no hay cobros reales',async()=>{
+ const html=await readFile(new URL('../public/index.html',import.meta.url),'utf8');
+ assert.doesNotMatch(html,/\b(?:prueba[s]?|piloto)\b/i);
+ assert.match(html,/Los cobros reales aún no están habilitados/);
+ assert.match(html,/Calibrar POS-58/);
 });

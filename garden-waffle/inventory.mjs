@@ -85,7 +85,7 @@ export function makeInventory(db){
   for(const line of lines)for(const p of recipe(line.id))needed.set(p.ingredientId,(needed.get(p.ingredientId)??0)+p.quantity*line.quantity);
   if(!needed.size)return;
   const parts=Array.from(needed,([ingredientId,quantity])=>({ingredientId,quantity})).sort((a,b)=>a.ingredientId.localeCompare(b.ingredientId));
-  if(shortages(parts).length)throw fail(409,'No hay existencias suficientes para este carrito de prueba. Ajusta las cantidades.', 'inventory_unavailable');
+  if(shortages(parts).length)throw fail(409,'No hay existencias suficientes para este carrito. Ajusta las cantidades.', 'inventory_unavailable');
   db.prepare("INSERT INTO gw_inventory_plans VALUES(?,?,'open')").run(orderId,JSON.stringify(parts));
  }
  function settle(order){

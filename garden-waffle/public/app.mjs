@@ -77,11 +77,11 @@ function trackingUpdate(order){
   if(index===progress)li.setAttribute('aria-current','step');list.append(li);
  }
  $('tracking-steps').replaceChildren(list);
- const text=fullyRefunded?'Pago de prueba reembolsado.'
+ const text=fullyRefunded?'Pago simulado reembolsado.'
   :refundPending?'Reembolso pendiente de confirmación.'
-  :payment==='failed'?'El pago de prueba falló.'
-  :payment==='expired'?'La sesión de pago de prueba venció.'
-  :payment==='processing'?'Stripe está procesando el pago de prueba.'
+  :payment==='failed'?'No se completó el pago simulado.'
+  :payment==='expired'?'La sesión de pago venció.'
+  :payment==='processing'?'Stripe está procesando el pago simulado.'
   :(fulfillmentLabels[status]??'Estado de preparación no disponible.');
  $('tracking-state').textContent=text+(order.refundStatus==='partial'?' · Pago parcialmente reembolsado.':'');
  $('tracking-directions').hidden=!pickupAddress||order.fulfillment!=='pickup'||payment!=='paid'||fullyRefunded||refundPending;
@@ -111,7 +111,7 @@ async function checkReturnedPayment(folio){
    trackingUpdate(order);
    if(state==='paid'){
     releaseReturnedPayment(order.folio,{clearCart:true});
-    const note=(order.refundStatus==='full'?'Pago de prueba reembolsado.':order.refundStatus==='partial'?'Pago de prueba parcialmente reembolsado.':'Pago de prueba confirmado.');
+    const note=(order.refundStatus==='full'?'Pago simulado reembolsado.':order.refundStatus==='partial'?'Pago simulado parcialmente reembolsado.':'Pago simulado confirmado.');
     msg.textContent=note+' Folio: '+order.folio;return;
    }
    if(state==='failed'||state==='expired'){
@@ -183,10 +183,10 @@ function printThermal(rows,status=$('print-status')){
 }
 function showTicket(order,{reprint=false}={}){
  const t=$('ticket');
- const rows=[el('h3','Garden Waffle'),el('p',reprint?'TICKET DE PRUEBA · COPIA':'TICKET DE PRUEBA'),el('p','Folio: '+order.folio.slice(0,8).toUpperCase()),el('p',new Date(order.created).toLocaleString('es-MX',{timeZone:'America/Hermosillo'})),...order.details.lines.map(l=>row(l.name+' × '+l.quantity,money(l.unit*l.quantity))),row('Total',money(order.total)),row('Efectivo',money(order.details.cash)),row('Cambio',money(order.details.change))];
+ const rows=[el('h3','Garden Waffle'),el('p',reprint?'TICKET · COPIA':'TICKET · SIN VALIDEZ FISCAL'),el('p','Folio: '+order.folio.slice(0,8).toUpperCase()),el('p',new Date(order.created).toLocaleString('es-MX',{timeZone:'America/Hermosillo'})),...order.details.lines.map(l=>row(l.name+' × '+l.quantity,money(l.unit*l.quantity))),row('Total',money(order.total)),row('Efectivo',money(order.details.cash)),row('Cambio',money(order.details.change))];
  const actions=el('div','','ticket-actions');
  actions.append(button(reprint?'Reimprimir copia':'Imprimir ticket',()=>printThermal(rows)),button('Copiar ticket',async()=>{
-  const status=$('print-status'),text=['Garden Waffle','TICKET DE PRUEBA · SIN VALIDEZ FISCAL','Folio completo: '+order.folio,new Date(order.created).toLocaleString('es-MX',{timeZone:'America/Hermosillo'}),
+  const status=$('print-status'),text=['Garden Waffle','TICKET · SIN VALIDEZ FISCAL','Folio completo: '+order.folio,new Date(order.created).toLocaleString('es-MX',{timeZone:'America/Hermosillo'}),
     ...order.details.lines.map(l=>l.name+' × '+l.quantity+' · '+money(l.unit*l.quantity)),
     'Total: '+money(order.total),'Efectivo: '+money(order.details.cash),'Cambio: '+money(order.details.change)].join('\n');
   try{await navigator.clipboard.writeText(text);status.textContent='Ticket copiado. No se registró otra venta.';}
@@ -236,7 +236,7 @@ try{
  paintCatalog();
  loadCart();
  if(basketAboveAvailability(cart))msg.textContent='El carrito contiene más piezas de las disponibles. Ajusta la cantidad para continuar.';
- if(!stripe)msg.textContent='Stripe de prueba aún no está conectado. Puedes probar el menú y el carrito.';
+ if(!stripe)msg.textContent='El pago en línea no está disponible. Puedes consultar el menú y tu carrito.';
  const q=new URLSearchParams(location.search);
  if(isStore&&q.has('pedido'))void checkReturnedPayment(q.get('pedido'));
  else if(isStore&&q.has('cancelado')){msg.textContent='Saliste del pago. Tu carrito se conserva.';location.hash='carrito';}
@@ -521,7 +521,7 @@ async function startOperators() {
   return step>=0?sequence[step+1]??null:null;
  }
  function isInventoryHold(order){return order.inventoryStatus==='hold'&&!['full','pending'].includes(order.refundStatus);}
- function comandaRows(order){return [el('h3','Garden Waffle'),el('p','COMANDA DE PRUEBA · NO PREPARAR'),el('p','Folio: '+short(order.folio)),el('p',order.fulfillment==='delivery'?'ENTREGA A DOMICILIO':'RECOGER'),...(order.details?.lines??[]).map(l=>row(l.name,'× '+l.quantity))];}
+ function comandaRows(order){return [el('h3','Garden Waffle'),el('p','COMANDA SIMULADA · NO PREPARAR'),el('p','Folio: '+short(order.folio)),el('p',order.fulfillment==='delivery'?'ENTREGA A DOMICILIO':'RECOGER'),...(order.details?.lines??[]).map(l=>row(l.name,'× '+l.quantity))];}
  function renderKitchen(){
   const list=$('kitchen-list');list.replaceChildren();
   const groups=new Map([
@@ -593,7 +593,7 @@ async function startOperators() {
   }
   $('pos-total').replaceChildren(row('Total',money(total)),...(received!==null&&received>=total&&total>0?[row('Cambio estimado',money(received-total))]:[]));
   save.disabled=savePending||(!posRetry&&(!posCart.size||received===null||received<total||received>10000000||basketAboveAvailability(posCart)));
-  save.textContent=savePending?'Guardando venta…':posRetry?'Reintentar la misma venta':'Registrar venta de prueba';
+  save.textContent=savePending?'Guardando venta…':posRetry?'Reintentar la misma venta':'Registrar venta';
   for(const id of ['pos-item','pos-qty','cash','add-pos'])$(id).disabled=locked;
   $('add-pos').disabled=locked||!$('pos-item').value;
  }
@@ -815,12 +815,12 @@ async function startOperators() {
   finally{control.disabled=false;}
  }
  function addRefundForm(order,attempt) {
-  const form=el('form','','refund-form'),heading=el('h4','Reembolso Stripe · solo pruebas');
+  const form=el('form','','refund-form'),heading=el('h4','Reembolso simulado · sin devolución bancaria');
   const label=el('label','Monto a reembolsar (MXN)'),amount=el('input');
   amount.type='number';amount.min='.01';amount.max=((attempt?.effective??order.refundableCents)/100).toFixed(2);amount.step='.01';
   amount.placeholder='Vacío = saldo total';amount.autocomplete='off';label.append(amount);
   if(attempt){amount.value=(attempt.effective/100).toFixed(2);amount.disabled=true;}
-  const submit=el('button',attempt?'Reintentar el mismo reembolso':'Solicitar reembolso de prueba','btn'),status=el('p','','message');
+  const submit=el('button',attempt?'Reintentar el mismo reembolso':'Solicitar reembolso simulado','btn'),status=el('p','','message');
   submit.type='submit';submit.disabled=refundLocks.has(order.folio);status.setAttribute('role','status');form.append(heading,label,submit,status);ol.append(form);
   form.addEventListener('submit',async e=>{
    e.preventDefault();
@@ -830,7 +830,7 @@ async function startOperators() {
    if(!intent){
     const value=amount.value===''?null:cents(amount.value),effective=value??order.refundableCents;
     if(effective<=0||effective>order.refundableCents||(amount.value!==''&&value===null)){status.textContent='El monto no es válido.';return;}
-    if(!window.confirm('Solicitar un reembolso de prueba por '+money(effective)+' para este pedido. ¿Continuar?'))return;
+    if(!window.confirm('Solicitar un reembolso simulado por '+money(effective)+' para este pedido. ¿Continuar?'))return;
     intent={requestId:crypto.randomUUID(),value,effective};refundAttempts.set(order.folio,intent);
    }
    refundLocks.add(order.folio);submit.disabled=true;amount.disabled=true;
@@ -839,7 +839,7 @@ async function startOperators() {
     if(epoch!==version)return;
     refundAttempts.delete(order.folio);
     showOrderUpdate(result.order);
-    crmMessage.textContent='Reembolso de prueba: '+(refundLabels[result.refund?.status]??'registrado')+'.';
+    crmMessage.textContent='Reembolso simulado: '+(refundLabels[result.refund?.status]??'registrado')+'.';
    }catch(error){
     if(epoch!==version)return;
     if(error.status&&error.status<500&&error.status!==429)refundAttempts.delete(order.folio);
@@ -890,7 +890,7 @@ async function startOperators() {
  });
  $('print-calibration').addEventListener('click',()=>{
   if(!active)return;
-  printThermal([el('h3','Garden Waffle'),el('p','PRUEBA POS-58 · SIN VENTA'),el('p','Límite de 32 caracteres:'),el('p','|123456789012345678901234567890|','thermal-ruler'),row('Acentos','Canción · Café'),row('Waffle de pollo con miel picante × 2',money(21000)),row('Importe de muestra',money(21050)),el('p','FIN DE PRUEBA')]);
+  printThermal([el('h3','Garden Waffle'),el('p','CALIBRACIÓN POS-58 · SIN VENTA'),el('p','Límite de 32 caracteres:'),el('p','|123456789012345678901234567890|','thermal-ruler'),row('Acentos','Canción · Café'),row('Waffle de pollo con miel picante × 2',money(21000)),row('Importe de muestra',money(21050)),el('p','FIN DE CALIBRACIÓN')]);
  });
  $('add-pos').addEventListener('click',()=>{
   const n=Number($('pos-qty').value);

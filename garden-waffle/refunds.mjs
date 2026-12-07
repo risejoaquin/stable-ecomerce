@@ -46,24 +46,24 @@ export function makeStripeRefunds({db,stripeKey,fetcher}){
   try{
    response=await fetcher(api+path,{...init,headers:{...init.headers,Authorization:'Bearer '+stripeKey},signal:AbortSignal.timeout(6000)});
    body=await response.json();
-  }catch{throw err(502,'Stripe de prueba no respondió. Reintenta con el mismo identificador.');}
+  }catch{throw err(502,'Stripe no respondió. Reintenta con el mismo identificador.');}
   if(!response.ok){
    if(options.onPermanentRejection&&response.status===400&&['charge_already_refunded','amount_too_large','charge_expired','charge_disputed'].includes(body?.error?.code)){
     options.onPermanentRejection();throw err(409,'Stripe no permite este reembolso. Revisa el saldo y el estado del pago.');
    }
-   throw err(502,'Stripe de prueba no confirmó la operación. Reintenta con el mismo identificador.');
+   throw err(502,'Stripe no confirmó la operación. Reintenta con el mismo identificador.');
   }
   return body;
  }
  function eligible(o){
-  if(o.source!=='web'||o.payment!=='paid'||!stripeId(o.stripe_session,'cs_test_'))throw err(409,'Solo se pueden reembolsar pedidos pagados con Stripe de prueba.');
+  if(o.source!=='web'||o.payment!=='paid'||!stripeId(o.stripe_session,'cs_test_'))throw err(409,'Solo se pueden reembolsar pedidos pagados en el entorno simulado de Stripe.');
  }
  async function reconciliation(o){
   eligible(o);
   let intent=db.getPaymentIntent(o.request_id);
   if(!intent){
    const s=await req('checkout/sessions/'+encodeURIComponent(o.stripe_session));
-   if(s?.livemode!==false||s.id!==o.stripe_session||s.payment_status!=='paid'||s.amount_total!==o.total_minor||s.currency!=='mxn'||s.metadata?.request_id!==o.request_id||!stripeId(s.payment_intent,'pi_'))throw err(502,'No se pudo verificar el pago de prueba.');
+   if(s?.livemode!==false||s.id!==o.stripe_session||s.payment_status!=='paid'||s.amount_total!==o.total_minor||s.currency!=='mxn'||s.metadata?.request_id!==o.request_id||!stripeId(s.payment_intent,'pi_'))throw err(502,'No se pudo verificar el pago simulado.');
    notePaid(o,s.payment_intent);
    intent=db.getPaymentIntent(o.request_id);
    if(intent!==s.payment_intent)throw err(409,'Referencia de pago diferente.');
@@ -99,7 +99,7 @@ export function makeStripeRefunds({db,stripeKey,fetcher}){
   });
   if(r?.metadata?.gw_refund_request!==requestId||r.amount!==reserved.amount_minor)throw err(502,'Stripe devolvió una referencia inesperada. Reintenta con el mismo identificador.');
   const result=syncObject(o,pi,r,Math.floor(Date.now()/1000));
-  if(!result)throw err(502,'No se pudo verificar el reembolso de prueba. Reintenta con el mismo identificador.');
+  if(!result)throw err(502,'No se pudo verificar el reembolso simulado. Reintenta con el mismo identificador.');
   return result;
  }
  return {summary,notePaid,fromEvent,start,async sync(o){await reconciliation(o);return summary(o);}};
