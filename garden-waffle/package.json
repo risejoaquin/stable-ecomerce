@@ -9,6 +9,6 @@
   "scripts": {
     "start": "node server.mjs",
     "test": "node --test",
-    "build": "node --check domain.mjs && node --check store.mjs && node --check server.mjs && node --check instagram.mjs && node --check volume.mjs && node --check public/app.mjs"
+    "build": "node --check domain.mjs && node --check store.mjs && node --check server.mjs && node --check instagram.mjs && node --check volume.mjs && node --check operators-auth.mjs && node --check refunds.mjs && node --check public/app.mjs"
   }
 }

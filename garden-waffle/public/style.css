@@ -14,3 +14,27 @@ dialog::backdrop{background:#26170ab0}#close-detail{display:block;margin:0 0 .75
  #print-receipt p{color:#000;margin:.6mm 0}
  #print-receipt .row{padding:1mm 0;border-bottom:1px dotted #333;gap:1mm;break-inside:avoid}
 }
+[hidden]{display:none!important}
+.operator h1{font-size:clamp(2.25rem,6vw,4.3rem)}
+.operator h2{font-size:clamp(1.7rem,4vw,2.5rem)}
+.operator h3{font-size:1.35rem}
+.operator h4{margin:0 0 .6rem}
+.operator .row{align-items:baseline}
+.operator .row>*{min-width:0;overflow-wrap:anywhere}
+.ops-login{max-width:29rem}
+.ops-toolbar{display:flex;justify-content:space-between;align-items:center;gap:.5rem;padding:.65rem .8rem;margin:.5rem 0 1rem;border:1px solid var(--line);border-radius:6px;background:#fffdf8;color:var(--muted);font-size:.85rem}
+.ops-card{padding:1rem;border:1px solid var(--line);border-radius:6px;background:#fffdf8}
+.operator .outline{margin-left:0}
+.cash-pick{display:grid;align-items:start;grid-template-columns:minmax(0,1fr) 5.3rem auto;gap:.55rem}
+.cash-pick button{margin-top:1.45rem}
+.crm-filters{display:grid;grid-template-columns:1.6fr 1fr 1.2fr;gap:.55rem}
+.order-summary{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:.6rem;padding:.6rem 0;border-bottom:1px solid var(--line)}
+.order-meta{display:block;font-size:.76rem;color:var(--muted);overflow-wrap:anywhere}
+.order-detail{margin-top:.8rem;padding:.85rem;border:1px solid var(--line);border-radius:6px}
+.order-detail>button,.order-detail .refund-form{margin-top:.7rem;margin-right:.35rem}
+.operator .btn:focus-visible,.operator .outline:focus-visible,.order-detail:focus-visible{outline:3px solid #a25622;outline-offset:2px}
+.operator .row button{color:var(--ink);min-height:36px;flex:none}
+.operator .row button:disabled,.operator .outline:disabled{opacity:.5;cursor:not-allowed}
+.refund-form{padding:.75rem}
+@media(max-width:850px){.operator .checkout{grid-template-columns:1fr}}
+@media(max-width:380px){.cash-pick{grid-template-columns:minmax(0,1fr) 4.2rem}.cash-pick button{grid-column:1/-1;justify-self:start;margin-top:0}.crm-filters{grid-template-columns:1fr 1fr}.crm-filters label:first-child{grid-column:1/-1}.order-summary{font-size:.82rem}}

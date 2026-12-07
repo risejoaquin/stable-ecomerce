@@ -27,3 +27,9 @@ Catálogo, carrito, modalidades, Checkout de Stripe test con webhook si se confi
 
 ## Impresión de prueba
 El ticket imprime solo su contenido en un ancho útil de 48 mm para papel POS-58. En el diálogo del navegador elige la impresora física, papel térmico vertical y quita encabezados/pies si el controlador los agrega. El navegador no garantiza impresión silenciosa ni corrige la cola de Windows. Reimprimir un ticket existente no crea otra venta.
+
+### Acceso, caja, CRM y reembolsos
+- En `/caja`, el operador inicia sesión con la credencial de piloto configurada en Railway. La sesión caduca tras 8 horas o al reiniciar el servicio; se puede cerrar manualmente.
+- La caja registra ventas de efectivo, calcula el cambio y permite imprimir o reimprimir un ticket de 58 mm. El CRM consulta pedidos Web, Mostrador e Instagram; filtra por canal, pago, folio o nombre.
+- En pedidos Web pagados con Stripe de prueba, el operador puede reembolsar una parte o el remanente. Conciliar consulta el estado registrado en Stripe, incluidos reembolsos autorizados desde Workbench. Cuando se active la conciliación por eventos, conserva los dos eventos Checkout y añade `refund.created`, `refund.updated` y `refund.failed` al mismo destino dedicado de prueba.
+- Nunca usar claves live en este piloto. Antes de entregarlo, prueba un ticket en la POS-58 local y una conversación real con el Instagram profesional de Garden Waffle.

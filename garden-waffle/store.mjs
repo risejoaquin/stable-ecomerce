@@ -13,6 +13,15 @@ export function openStore(path){
   payload TEXT NOT NULL, stripe_session TEXT UNIQUE
 
  );
+ CREATE TABLE IF NOT EXISTS gw_stripe_payments (
+  order_id TEXT PRIMARY KEY REFERENCES gw_orders(request_id), intent TEXT UNIQUE NOT NULL
+ );
+ CREATE TABLE IF NOT EXISTS gw_stripe_refunds (
+  id TEXT PRIMARY KEY, order_id TEXT NOT NULL REFERENCES gw_orders(request_id), requested_minor INTEGER,
+  amount_minor INTEGER NOT NULL CHECK(amount_minor>0), status TEXT NOT NULL,
+  provider_id TEXT UNIQUE, created TEXT NOT NULL, event_time INTEGER NOT NULL
+ );
+ CREATE INDEX IF NOT EXISTS gw_stripe_refunds_order ON gw_stripe_refunds(order_id,created);
  CREATE TABLE IF NOT EXISTS gw_ig_seen(event TEXT PRIMARY KEY, observed INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS gw_ig_draft(k TEXT PRIMARY KEY,token TEXT NOT NULL,sent INTEGER NOT NULL,expires INTEGER NOT NULL,data TEXT NOT NULL,folio TEXT);
  CREATE TABLE IF NOT EXISTS gw_ig_outbox(event TEXT PRIMARY KEY,account TEXT NOT NULL,conversation TEXT NOT NULL,reply TEXT NOT NULL,expires INTEGER NOT NULL,status TEXT NOT NULL);
@@ -28,6 +37,14 @@ export function openStore(path){
   list:()=>db.prepare('SELECT * FROM gw_orders ORDER BY created DESC LIMIT 100').all().map(map),
   checkout(id,session){db.prepare('UPDATE gw_orders SET stripe_session=? WHERE request_id=? AND (stripe_session IS NULL OR stripe_session=?)').run(session,id,session);return map(get.get(id));},
   pay(id,session,amount){return db.prepare("UPDATE gw_orders SET payment='paid' WHERE request_id=? AND source='web' AND stripe_session=? AND total_minor=? AND payment='unpaid'").run(id,session,amount).changes;},
+  bindPaymentIntent(id,intent){db.prepare('INSERT OR IGNORE INTO gw_stripe_payments VALUES(?,?)').run(id,intent);},
+  getPaymentIntent(id){return db.prepare('SELECT intent FROM gw_stripe_payments WHERE order_id=?').get(id)?.intent;},
+  findByPaymentIntent(intent){return map(db.prepare('SELECT gw_orders.* FROM gw_orders JOIN gw_stripe_payments ON request_id=order_id WHERE intent=?').get(intent));},
+  refundRows(id){return db.prepare('SELECT * FROM gw_stripe_refunds WHERE order_id=? ORDER BY created DESC').all(id);},
+  refundById(id){return db.prepare('SELECT * FROM gw_stripe_refunds WHERE id=?').get(id);},
+  refundByProvider(id){return db.prepare('SELECT * FROM gw_stripe_refunds WHERE provider_id=?').get(id);},
+  refundAdd(x){return db.prepare('INSERT INTO gw_stripe_refunds VALUES(?,?,?,?,?,?,?,?) RETURNING *').get(x.id,x.order_id,x.requested_minor,x.amount_minor,x.status,x.provider_id,x.created,x.event_time);},
+  refundSave(id,provider,status,at){return db.prepare('UPDATE gw_stripe_refunds SET provider_id=?,status=?,event_time=? WHERE id=? RETURNING *').get(provider,status,at,id);},
   zTransaction(fn){db.exec('BEGIN IMMEDIATE');try{const x=fn();db.exec('COMMIT');return x;}catch(e){db.exec('ROLLBACK');throw e;}},
   zRegister(event,observed){return db.prepare('INSERT OR IGNORE INTO gw_ig_seen VALUES(?,?)').run(event,observed).changes>0;},
   zDraft(k){const d=db.prepare('SELECT * FROM gw_ig_draft WHERE k=?').get(k);return d&&({...d,data:JSON.parse(d.data)});},
