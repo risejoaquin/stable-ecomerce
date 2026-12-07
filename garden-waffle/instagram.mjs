@@ -39,7 +39,7 @@ export function parseInstagram(text){
  const token=/^confirmo ([\da-f]{8})$/.exec(head)?.[1];if(token)return {action:'confirm',token};
  return {action:'ignore'};
 }
-const form='Escribe en un mensaje: PEDIDO; Producto: fresa o chocolate; Cantidad: 1; Modalidad: recoger o entrega; Nombre: tu nombre. Si es entrega, agrega Dirección: calle y referencia. El envío cuesta $40 MXN. No envíes datos de pago.';
+const form='Escribe en un mensaje: PEDIDO; Producto: fresa o pollo_picante; Cantidad: 1; Modalidad: recoger o entrega; Nombre: tu nombre. Si es entrega, agrega Dirección: calle y referencia. El envío cuesta $40 MXN. No envíes datos de pago.';
 export function processZernio({db,body,profileId,accountId,allowedSender,now=Date.now()}){
  if(!scopedConfig({profileId,accountId,allowedSender}))return {ignored:true};
  if(body?.event==='webhook.test'||body?.test===true)return {ignored:true};

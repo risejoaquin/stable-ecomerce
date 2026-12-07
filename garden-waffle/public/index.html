@@ -4,7 +4,21 @@
 <main>
 <section class="hero storefront"><div class="hero-copy"><div class="eyebrow">HECHOS PARA EL ANTOJO</div><h1>Un waffle,<br>tu antojo,<br><em>tu momento.</em></h1><p>Explora el menú de prueba, elige tu favorito y revisa el total antes de hacer el pedido.</p><a class="btn" href="#menu">Ver el menú</a></div><div class="art" aria-hidden="true"><div class="plate"><div class="waffle"><i></i><i></i><i></i><i></i></div></div></div></section>
 <section id="menu" class="section storefront"><div class="eyebrow">ELIGE TU FAVORITO</div><h2>Todos los waffles</h2><div id="products" class="cards"></div></section>
-<section id="carrito" class="section checkout storefront"><div><div class="eyebrow">TU PEDIDO</div><h2>Tu carrito</h2><div id="lines"></div></div><form id="order"><h3>Termina tu pedido</h3><label>Modalidad<select id="mode"><option value="pickup">Recoger</option><option value="delivery">Entrega a domicilio</option></select></label><label>Nombre de prueba<input id="customer" maxlength="80" required autocomplete="off"></label><label id="address-label" hidden>Dirección ficticia<input id="address" maxlength="170" autocomplete="off"></label><div id="totals"></div><button class="btn" id="checkout">Continuar con Stripe</button><p id="web-message" class="message" role="status"></p></form></section>
+<section id="recoger" class="section storefront" aria-labelledby="pickup-title">
+<div class="pickup-card"><div class="eyebrow">PUNTO DE RECOGIDA</div><h2 id="pickup-title">Recoge en Empalme</h2>
+<p class="pickup-note">Ubicación mostrada para el piloto. No hay pedidos reales ni atención en el local desde este sitio.</p>
+<address id="pickup-address" hidden></address><p id="pickup-unavailable" hidden>La dirección de recogida aún no está configurada para esta prueba.</p>
+<a id="pickup-directions" class="btn" target="_blank" rel="noopener noreferrer" hidden>Cómo llegar en Google Maps</a>
+</div></section>
+<section id="seguimiento" class="section storefront" aria-labelledby="tracking-title" hidden>
+<div class="tracking-card"><div class="eyebrow">SEGUIMIENTO DEL PILOTO</div><h2 id="tracking-title">Estado del pedido</h2>
+<p id="tracking-folio" class="tracking-folio"></p>
+<div id="tracking-steps" aria-label="Etapas del pedido"></div>
+<p id="tracking-state" class="tracking-state" role="status"></p>
+<div class="tracking-actions"><button id="tracking-refresh" class="outline" type="button">Actualizar estado</button>
+<a id="tracking-directions" class="outline" href="#recoger" hidden>Ver punto de recogida</a></div></div>
+</section>
+<section id="carrito" class="section checkout storefront"><div><div class="eyebrow">TU PEDIDO</div><h2>Tu carrito</h2><div id="lines"></div></div><form id="order"><h3>Termina tu pedido</h3><label>Modalidad<select id="mode"><option value="pickup">Recoger</option><option value="delivery">Entrega a domicilio</option></select></label><p id="pickup-checkout" class="pickup-inline" hidden><a href="#recoger">Ver punto de recogida</a></p><label>Nombre de prueba<input id="customer" maxlength="80" required autocomplete="off"></label><label id="address-label" hidden>Dirección ficticia<input id="address" maxlength="170" autocomplete="off"></label><div id="totals"></div><button class="btn" id="checkout">Continuar con Stripe</button><p id="web-message" class="message" role="status"></p></form></section>
 <section id="caja" class="section operator" aria-labelledby="ops-title">
 <div class="eyebrow">OPERACIÓN</div><h1 id="ops-title">Caja y pedidos</h1>
 <form id="operator-login" class="ops-login" method="post" action="/api/operators/login"><h2>Acceso de operador</h2><p>Inicia sesión para registrar ventas y consultar pedidos del piloto.</p>
@@ -38,6 +52,7 @@
       <label>Buscar por folio o cliente<input id="crm-search" type="search" maxlength="80" autocomplete="off"></label>
       <label>Canal<select id="crm-source"><option value="">Todos</option><option value="pos">Caja</option><option value="web">Web</option><option value="instagram">Instagram</option></select></label>
       <label>Pago<select id="crm-pay"><option value="">Todos</option><option value="paid">Pagado</option><option value="unpaid">No pagado</option><option value="processing">Procesando</option><option value="failed">Fallido</option><option value="expired">Vencido</option><option value="cash">Efectivo</option><option value="refunded">Reembolsado</option></select></label>
+      <label>Etapa<select id="crm-stage"><option value="">Todas</option><option value="awaiting_payment">Espera pago</option><option value="received">Recibido</option><option value="preparing">Preparando</option><option value="ready_pickup">Listo para recoger</option><option value="out_for_delivery">En reparto</option><option value="completed">Completado</option></select></label>
       </div>
       <button id="recent" type="button" class="outline">Actualizar pedidos</button><p id="crm-message" class="message" role="status"></p>
       <div id="orders"></div><div id="order-detail" class="order-detail" hidden></div>

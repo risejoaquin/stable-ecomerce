@@ -26,10 +26,16 @@ Catálogo, carrito, modalidades, Checkout de Stripe test con webhook si se confi
 - Referencias: https://docs.zernio.com/webhooks y https://docs.zernio.com/webhooks/inbox/message-received.
 
 ## Impresión de prueba
-El ticket imprime solo su contenido en un ancho útil de 48 mm para papel POS-58. En el diálogo del navegador elige la impresora física, papel térmico vertical y quita encabezados/pies si el controlador los agrega. El navegador no garantiza impresión silenciosa ni corrige la cola de Windows. Imprimir prueba POS-58 no registra ninguna venta. Reimprimir un ticket existente no crea otra venta.
+El ticket imprime solo su contenido en un ancho útil de 42 mm para papel POS-58. En el diálogo del navegador elige la impresora física, papel térmico vertical y quita encabezados/pies si el controlador los agrega. El navegador no garantiza impresión silenciosa ni corrige la cola de Windows. Imprimir prueba POS-58 no registra ninguna venta. Reimprimir un ticket existente no crea otra venta.
 
 ### Acceso, caja, CRM y reembolsos
 - En `/caja`, el operador inicia sesión con la credencial de piloto configurada en Railway. La sesión usa una cookie segura y caduca tras 8 horas o al reiniciar el servicio; se puede cerrar manualmente. No se aceptan llaves como token de acceso a las operaciones de caja.
 - La caja registra ventas de efectivo, calcula el cambio y permite imprimir o reimprimir un ticket de 58 mm. El CRM consulta pedidos Web, Mostrador e Instagram; filtra por canal, pago, folio o nombre.
 - En pedidos Web pagados con Stripe de prueba, el operador puede reembolsar una parte o el remanente. Conciliar consulta el estado registrado en Stripe, incluidos reembolsos autorizados desde Workbench. Cuando se active la conciliación por eventos, conserva los dos eventos Checkout y añade `refund.created`, `refund.updated` y `refund.failed` al mismo destino dedicado de prueba.
 - Nunca usar claves live en este piloto. Antes de entregarlo, prueba un ticket en la POS-58 local y una conversación real con el Instagram profesional de Garden Waffle.
+
+### Operación piloto de recogida y domicilio
+- Configurar `GW_PICKUP_ADDRESS` con la dirección pública aprobada antes del piloto. El sitio la muestra junto al enlace de indicaciones; no solicita la ubicación del cliente.
+- Catálogo ficticio en centavos: Waffle de Fresa y Crema (9500) y Chicken Waffle Spicy Honey (10500). Domicilio añade 4000; recogida no añade cargos de envío. Los pedidos antiguos conservan sus productos y totales originales.
+- El pedido web avanza desde Recibido a En preparación solo después del pago confirmado por Stripe Test. Después sigue Listo para recoger o En camino, y finalmente Entregado. El seguimiento público no muestra datos privados ni identificadores del proveedor.
+- Los tickets imprimen en 42 mm de ancho de contenido dentro del papel de 58 mm. La calibración no crea un pedido. Una nueva prueba en papel sigue siendo necesaria para verificar el ajuste y distinguir un artefacto del navegador de uno del controlador de Windows.

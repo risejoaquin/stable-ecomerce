@@ -31,7 +31,7 @@ test('login protege caja y CRM con cookie segura; salir revoca sesión',async()=
  assert.equal((await fetch(url+'/api/operators/session',{headers})).status,200);
  assert.equal((await fetch(url+'/api/operators/orders',{headers:{...headers,'sec-fetch-site':'same-site'}})).status,403);
  assert.equal((await fetch(url+'/api/operators/orders',{headers:{cookie:cookie+'; '+cookie}})).status,401);
- const saleBody={requestId:randomUUID(),items:[{id:'fresa',quantity:1},{id:'chocolate',quantity:1}],cash:25000};
+ const saleBody={requestId:randomUUID(),items:[{id:'fresa',quantity:1},{id:'pollo_picante',quantity:1}],cash:25000};
  assert.equal((await post('/api/operators/sales',saleBody,headers)).status,403);
  assert.equal((await post('/api/operators/logout',{},headers)).status,403);
  const sale=await post('/api/operators/sales',saleBody,{...headers,origin,'sec-fetch-site':'same-origin'});

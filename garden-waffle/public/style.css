@@ -44,3 +44,26 @@ dialog::backdrop{background:#26170ab0}#close-detail{display:block;margin:0 0 .75
 @media(max-width:380px){.cash-pick{grid-template-columns:minmax(0,1fr) 4.2rem}.cash-pick button{grid-column:1/-1;justify-self:start;margin-top:0}.crm-filters{grid-template-columns:1fr 1fr}.crm-filters label:first-child{grid-column:1/-1}.order-summary{font-size:.82rem}}
 
 .operator-print{margin-top:.9rem}.operator-print details{margin-top:.7rem;color:var(--muted);font-size:.86rem}.operator-print summary{cursor:pointer}
+
+/* Pilot pickup, public order tracking, and spicy chicken card. */
+.pickup-card,.tracking-card{max-width:44rem;padding:clamp(1rem,3vw,1.75rem);border:1px solid var(--line);border-radius:7px;background:#fffdf8}
+.pickup-card address{margin:.8rem 0;font-style:normal;font-weight:650;overflow-wrap:anywhere}
+.pickup-card .pickup-note{margin:.5rem 0}
+.pickup-inline{margin:0 0 .75rem;font-size:.86rem}
+.pickup-inline a{text-decoration:underline;text-underline-offset:3px}
+.tracking-folio{max-width:none;overflow-wrap:anywhere;font-size:.83rem}
+.tracking-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.5rem;padding:0;list-style:none}
+.tracking-list li{font-size:.84rem;padding:.55rem .55rem .55rem .65rem;border-left:3px solid var(--line);background:var(--bg)}
+.tracking-list .tracking-past{color:var(--muted)}
+.tracking-list [aria-current="step"]{border-color:var(--accent);background:var(--soft);font-weight:750}
+.tracking-state{color:var(--ink);font-weight:650}
+.tracking-actions{display:flex;flex-wrap:wrap;gap:.5rem}
+.tracking-actions .outline{margin:0}
+.operator .crm-filters{grid-template-columns:repeat(2,minmax(0,1fr))}
+.spicy.art{background:#edc8a3}
+.spicy .waffle i{width:22%;height:24%;border-radius:42% 58% 44% 61%;background:repeating-linear-gradient(124deg,#a44924 0 3px,#d78636 4px 7px,#c87026 8px 10px);box-shadow:inset 2px 3px 6px #f4b75e,0 3px 4px #6b2d1e85}
+.spicy .waffle i:nth-child(1){transform:rotate(-18deg);top:21%;left:24%}
+.spicy .waffle i:nth-child(2){transform:rotate(22deg);top:31%;right:21%}
+.spicy .waffle i:nth-child(3){transform:rotate(12deg);bottom:21%;left:26%}
+.spicy .waffle i:nth-child(4){display:none}
+@media(max-width:380px){.operator .crm-filters label:first-child{grid-column:auto}}

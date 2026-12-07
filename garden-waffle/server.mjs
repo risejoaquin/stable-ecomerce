@@ -2,7 +2,7 @@ import {createServer} from 'node:http';
 import {randomUUID,timingSafeEqual,createHash,createHmac} from 'node:crypto';
 import {pathToFileURL} from 'node:url';
 import {readFile} from 'node:fs/promises';
-import {catalog,quote,validRequestId} from './domain.mjs';
+import {catalog,quote,validRequestId,operationalStatus,fulfillmentTargets,nextFulfillment} from './domain.mjs';
 import {openStore} from './store.mjs';
 import {makeStripeRefunds} from './refunds.mjs';
 import {makeOperatorAuth} from './operators-auth.mjs';
@@ -14,7 +14,7 @@ const digest=x=>createHash('sha256').update(x).digest();
 const same=(a,b)=>typeof a==='string'&&typeof b==='string'&&timingSafeEqual(digest(a),digest(b));
 const stripeSessionId=id=>typeof id==='string'&&/^cs_test_[a-zA-Z0-9_]+$/.test(id);
 const checkoutStatus=o=>o.payment==='paid'?'paid':o.checkout_state||'open';
-const publicOrder=o=>({folio:o.folio,payment:o.payment,total:o.total_minor,source:o.source,created:o.created,...(o.source==='web'?{checkoutStatus:checkoutStatus(o)}:{})});
+const publicOrder=o=>({folio:o.folio,payment:o.payment,total:o.total_minor,source:o.source,created:o.created,fulfillment:o.fulfillment,fulfillmentStatus:operationalStatus(o),...(o.source==='web'?{checkoutStatus:checkoutStatus(o)}:{})});
 const CHECKOUT_RETRY_WINDOW_MS=23*3600*1000;
 async function jsonBody(req,max=32*1024){
  const chunks=[];let len=0;
@@ -30,14 +30,14 @@ export function validStripeSignature(raw,header,secret,now=Date.now()){
  const mac=createHmac('sha256',secret).update(time+'.').update(raw).digest('hex');
  return fields.some(([k,v])=>k==='v1'&&same(mac,v));
 }
-export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site='',fetcher=fetch,zernio={}}){
+export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site='',pickupAddress='',fetcher=fetch,zernio={}}){
  const canStripe=/^(?:sk|rk)_test_/.test(stripeKey)&&/^whsec_/.test(webhookSecret)&&/^https:\/\/[^/]+$/.test(site);
  const igReady=isZernioPilotReady(zernio);
  const auth=makeOperatorAuth({operatorKey,site});
  const attempts=new Map();
  const checkOps=req=>auth.check(req);
  const refunds=makeStripeRefunds({db,stripeKey,fetcher});
- const staffOrder=o=>({...publicOrder(o),fulfillment:o.fulfillment,details:o.details,...refunds.summary(o)});
+ const staffOrder=o=>({...publicOrder(o),fulfillmentUpdatedAt:o.fulfillment_changed??null,details:o.details,...refunds.summary(o)});
  function orderView(o){
   const result=publicOrder(o);
   if(o.source==='web'&&o.payment==='paid'){
@@ -107,8 +107,28 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
    const p=new URL(req.url,'http://localhost').pathname,m=req.method;
    if(p.startsWith('/api/operators/')&&await auth.route({req,res,p,m,respond,jsonBody}))return;
    if(m==='GET'&&p==='/healthz')return respond(db.ok()?200:503,{ok:db.ok()});
-   if(m==='GET'&&p==='/api/catalog')return respond(200,{catalog,stripe:canStripe,demo:true});
+   if(m==='GET'&&p==='/api/catalog')return respond(200,{catalog,stripe:canStripe,demo:true,pickupAddress:clean(pickupAddress,170)});
    if(m==='GET'&&p==='/api/operators/orders'){checkOps(req);return respond(200,{orders:db.list().map(staffOrder)});}
+   const fulfillmentRoute=p.match(/^\/api\/operators\/orders\/([a-f\d-]{36})\/fulfillment$/i);
+   if(m==='POST'&&fulfillmentRoute){
+    checkOps(req);
+    if(!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type']??''))throw err(415,'Se espera JSON.');
+    const {body}=await jsonBody(req,2048);
+    const target=body?.status;
+    if(!fulfillmentTargets.includes(target))throw err(400,'Estado operativo inválido.');
+    const order=db.zTransaction(()=>{
+     const o=db.folio(fulfillmentRoute[1]);
+     if(!o)throw err(404,'Pedido no localizado.');
+     const current=operationalStatus(o);
+     if(target===current)return staffOrder(o);
+     if(current==='awaiting_payment')throw err(409,'El pedido no tiene un pago confirmado.',{code:'fulfillment_unpaid'});
+     if(o.source==='web'&&['pending','full'].includes(refunds.summary(o).refundStatus))throw err(409,'El reembolso en proceso o total impide avanzar este pedido.',{code:'fulfillment_refund_hold'});
+     if(target!==nextFulfillment(o))throw err(409,'Ese paso no corresponde al estado o modalidad del pedido.',{code:'fulfillment_invalid_transition'});
+     db.fulfillmentStage(o.request_id,target,new Date().toISOString());
+     return staffOrder(db.get(o.request_id));
+    });
+    return respond(200,{order});
+   }
    const refundRoute=p.match(/^\/api\/operators\/orders\/([a-f\d-]{36})\/refunds(\/sync)?$/i);
    if(m==='POST'&&refundRoute){
     checkOps(req);
@@ -165,7 +185,8 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
     const {body}=await jsonBody(req);
     if(!body||!validRequestId(body.requestId))throw err(400,'Identificador de pedido inválido.');
     const mode=pos?'pickup':body.mode;
-    let q;try{q=quote(body.items,mode);}catch(e){throw err(400,e.message);}
+    const prior=db.get(body.requestId);
+    let q;try{q=quote(body.items,mode,{includeLegacy:prior?.details?.lines?.some(l=>l.id==='chocolate')===true});}catch(e){throw err(400,e.message);}
     const name=pos?'Mostrador':clean(body.name,80),address=mode==='delivery'?clean(body.address,170):'';
     if(!name||(mode==='delivery'&&!address))throw err(400,'Completa los datos de prueba.');
     const cash=pos?body.cash:null;
@@ -185,7 +206,7 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  const db=openStore(process.env.GW_DB_PATH||'./data/garden.sqlite');
- const app=makeServer({db,operatorKey:process.env.GW_OPERATOR_KEY,stripeKey:process.env.GW_STRIPE_TEST_KEY,webhookSecret:process.env.GW_STRIPE_WEBHOOK_SECRET,site:process.env.GW_PUBLIC_URL,zernio:{secret:process.env.GW_ZERNIO_WEBHOOK_SECRET,apiKey:process.env.GW_ZERNIO_API_KEY,accountId:process.env.GW_ZERNIO_ACCOUNT_ID,profileId:process.env.GW_ZERNIO_PROFILE_ID,allowedSender:process.env.GW_ZERNIO_TEST_SENDER_ID}});
+ const app=makeServer({db,operatorKey:process.env.GW_OPERATOR_KEY,stripeKey:process.env.GW_STRIPE_TEST_KEY,webhookSecret:process.env.GW_STRIPE_WEBHOOK_SECRET,site:process.env.GW_PUBLIC_URL,pickupAddress:process.env.GW_PICKUP_ADDRESS,zernio:{secret:process.env.GW_ZERNIO_WEBHOOK_SECRET,apiKey:process.env.GW_ZERNIO_API_KEY,accountId:process.env.GW_ZERNIO_ACCOUNT_ID,profileId:process.env.GW_ZERNIO_PROFILE_ID,allowedSender:process.env.GW_ZERNIO_TEST_SENDER_ID}});
  app.listen(Number(process.env.PORT||3000),'0.0.0.0',()=>console.log('Garden Waffle listo'));
  process.once('SIGTERM',()=>app.close(()=>{db.close();process.exit(0);}));
 }

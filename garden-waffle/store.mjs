@@ -13,6 +13,11 @@ export function openStore(path){
   payload TEXT NOT NULL, stripe_session TEXT UNIQUE
 
  );
+ CREATE TABLE IF NOT EXISTS gw_fulfillment (
+  order_id TEXT PRIMARY KEY REFERENCES gw_orders(request_id),
+  stage TEXT NOT NULL CHECK (stage IN ('preparing','ready_pickup','out_for_delivery','completed')),
+  changed TEXT NOT NULL
+ );
  CREATE TABLE IF NOT EXISTS gw_stripe_checkout_states (
   order_id TEXT PRIMARY KEY REFERENCES gw_orders(request_id),
   status TEXT NOT NULL CHECK (status IN ('processing','failed','expired'))
@@ -32,7 +37,11 @@ export function openStore(path){
  CREATE INDEX IF NOT EXISTS gw_ig_outbox_status ON gw_ig_outbox(status,expires);
  `);
  const insert=db.prepare('INSERT OR IGNORE INTO gw_orders (request_id,fingerprint,folio,created,source,payment,fulfillment,total_minor,payload) VALUES(?,?,?,?,?,?,?,?,?)');
- const orderSelect='SELECT gw_orders.*, gw_stripe_checkout_states.status AS checkout_state FROM gw_orders LEFT JOIN gw_stripe_checkout_states ON gw_orders.request_id=gw_stripe_checkout_states.order_id';
+ const orderSelect=`SELECT gw_orders.*,gw_stripe_checkout_states.status AS checkout_state,
+  gw_fulfillment.stage AS fulfillment_stage,gw_fulfillment.changed AS fulfillment_changed
+  FROM gw_orders
+  LEFT JOIN gw_stripe_checkout_states ON gw_orders.request_id=gw_stripe_checkout_states.order_id
+  LEFT JOIN gw_fulfillment ON gw_orders.request_id=gw_fulfillment.order_id`;
  const get=db.prepare(orderSelect+' WHERE request_id=?');
  const byFolio=db.prepare(orderSelect+' WHERE folio=?');
  const map=x=>x&&({...x,details:JSON.parse(x.payload)});
@@ -42,6 +51,8 @@ export function openStore(path){
   list:()=>db.prepare(orderSelect+' ORDER BY created DESC LIMIT 100').all().map(map),
   checkout(id,session){db.prepare('UPDATE gw_orders SET stripe_session=? WHERE request_id=? AND (stripe_session IS NULL OR stripe_session=?)').run(session,id,session);return map(get.get(id));},
   pay(id,session,amount){return db.prepare("UPDATE gw_orders SET payment='paid' WHERE request_id=? AND source='web' AND stripe_session=? AND total_minor=? AND payment='unpaid'").run(id,session,amount).changes;},
+  fulfillmentStage(id,stage,when){db.prepare(`INSERT INTO gw_fulfillment VALUES (?,?,?)
+   ON CONFLICT(order_id) DO UPDATE SET stage=excluded.stage,changed=excluded.changed`).run(id,stage,when);},
   checkoutStage(id,status){
    return db.prepare(`INSERT INTO gw_stripe_checkout_states VALUES(?,?)
     ON CONFLICT(order_id) DO UPDATE SET status=excluded.status

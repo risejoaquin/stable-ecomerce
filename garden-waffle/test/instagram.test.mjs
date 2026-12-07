@@ -50,7 +50,7 @@ test('pedido confirmado se mantiene al volver a abrir el archivo SQLite',async()
  const tmp=mkdtempSync(join(tmpdir(),'gw-'));const file=join(tmp,'db.sqlite');let db=openStore(file);
  try{
   const opts={db,now,accountId:'acct',profileId:'profile',allowedSender:'tester'};
-  processZernio({...opts,body:make('1','PEDIDO; Producto: chocolate; Cantidad: 1; Modalidad: recoger; Nombre: Prueba')});
+  processZernio({...opts,body:make('1','PEDIDO; Producto: pollo_picante; Cantidad: 1; Modalidad: recoger; Nombre: Prueba')});
   const key=/CONFIRMO ([\da-f]{8})/.exec(db.zTake(now).reply)[1];
   processZernio({...opts,body:make('2','CONFIRMO '+key,1)});
   const [o]=db.list();db.close();db=openStore(file);

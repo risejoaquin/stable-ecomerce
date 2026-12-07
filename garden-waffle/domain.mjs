@@ -5,23 +5,36 @@ export const fromMinorUnits = cents => cents / 100;
 export const formatCurrency = amount => new Intl.NumberFormat('es-MX',{style:'currency',currency:'MXN'}).format(amount);
 export const DELIVERY_MINOR=4000;
 export const catalog=Object.freeze([
- Object.freeze({id:'fresa',name:'Fresa y crema',tag:'Frutal',description:'Waffle con fresas y crema suave.',cents:9500,color:'berry'}),
- Object.freeze({id:'chocolate',name:'Chocolate',tag:'Clásico',description:'Waffle con cobertura de chocolate.',cents:10500,color:'cocoa'})
+ Object.freeze({id:'fresa',name:'Fresa y crema',title:'Waffle de Fresa y Crema',tag:'Frutal',description:'Waffle con fresas y crema suave.',cents:9500,color:'berry'}),
+ Object.freeze({id:'pollo_picante',name:'Chicken Waffle Spicy Honey',title:'Chicken Waffle Spicy Honey',tag:'Salado',description:'Waffle con pollo crujiente y miel picante.',cents:10500,color:'spicy'})
 ]);
 export function validRequestId(value){return typeof value==='string'&&/^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i.test(value);}
-export function quote(items,mode){
+const legacy=Object.freeze({id:'chocolate',name:'Chocolate',cents:10500});
+export function quote(items,mode,{includeLegacy=false}={}){
+ const choices=includeLegacy?[...catalog,legacy]:catalog;
  if(!['pickup','delivery'].includes(mode))throw new Error('Selecciona recogida o entrega.');
  if(!Array.isArray(items)||items.length<1||items.length>10)throw new Error('Agrega un producto.');
  const counts=new Map;
  for(const item of items){
-  if(!item||!Number.isInteger(item.quantity)||item.quantity<1||!catalog.some(x=>x.id===item.id))throw new Error('Producto o cantidad inválidos.');
+  if(!item||!Number.isInteger(item.quantity)||item.quantity<1||!choices.some(x=>x.id===item.id))throw new Error('Producto o cantidad inválidos.');
   const qty=(counts.get(item.id)??0)+item.quantity;if(qty>10)throw new Error('Máximo 10 por producto.');
   counts.set(item.id,qty);
  }
  const lines=Array.from(counts).sort(([a],[b])=>a.localeCompare(b)).map(([id,quantity])=>{
-  const p=catalog.find(x=>x.id===id);
+  const p=choices.find(x=>x.id===id);
   return {id,name:p.name,unit:p.cents,quantity};
  });
  const subtotal=lines.reduce((n,l)=>n+l.unit*l.quantity,0),delivery=mode==='delivery'?DELIVERY_MINOR:0;
  return {lines,subtotal,delivery,total:subtotal+delivery};
 }
+
+const fulfillmentPaths=Object.freeze({
+ pickup:Object.freeze({received:'preparing',preparing:'ready_pickup',ready_pickup:'completed'}),
+ delivery:Object.freeze({received:'preparing',preparing:'out_for_delivery',out_for_delivery:'completed'})
+});
+export const fulfillmentTargets=Object.freeze(['preparing','ready_pickup','out_for_delivery','completed']);
+export function operationalStatus(o){
+ if(!(o.source==='web'&&o.payment==='paid'||o.source==='pos'&&o.payment==='cash'))return 'awaiting_payment';
+ return o.fulfillment_stage||'received';
+}
+export function nextFulfillment(o){return (Object.hasOwn(fulfillmentPaths,o.fulfillment)?fulfillmentPaths[o.fulfillment]:null)?.[operationalStatus(o)]??null;}
