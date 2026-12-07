@@ -1,4 +1,5 @@
 import {test} from 'node:test';
+import {DatabaseSync, backup} from 'node:sqlite';
 import assert from 'node:assert/strict';
 import {randomUUID,createHmac} from 'node:crypto';
 import {mkdtempSync,rmSync} from 'node:fs';
@@ -156,4 +157,37 @@ test('historial pagina sin omitir cortes cerrados en el mismo segundo',()=>{
   assert.equal(more.nextCursor,null);
   assert.throws(()=>db.cashRegister.dto(instant,randomUUID()),{status:400});
  }finally{db.close();}
+});
+
+test('respaldo SQLite con WAL activo recupera corte, venta, precio y receta en una copia aislada',async t=>{
+ const temp=mkdtempSync(join(tmpdir(),'gw-restore-test-'));
+ t.after(()=>rmSync(temp,{recursive:true,force:true}));
+ const path=join(temp,'source.sqlite'),copy=join(temp,'restore.sqlite');
+ const f=await fixture(t,{path});
+ const ops=(p,body)=>f.req('/api/operators'+p,body,f.ops);
+ await json(await ops('/menu/fresa',{revision:0,cents:10000,paused:false}));
+ await json(await ops('/inventory/ingredients',{id:'masa',name:'Masa',unit:'g'}));
+ await json(await ops('/inventory/movements',{requestId:randomUUID(),ingredientId:'masa',quantity:120,kind:'receipt'}));
+ await json(await ops('/inventory/recipes/fresa',{ingredients:[{ingredientId:'masa',quantity:40}]}));
+ const started=(await json(await f.open(request(20000)))).active;
+ const saleID=randomUUID(),sale=await json(await f.sale(saleID));
+ const snapshot=(await json(await f.get())).active;
+ const contents=await json(await ops('/inventory'));
+ assert.equal(snapshot.expectedCents,30000);
+ assert.equal(contents.ingredients[0].quantity,80);
+
+ const source=new DatabaseSync(path,{readOnly:true});
+ try{await backup(source,copy);}finally{source.close();}
+ await json(await f.sale());
+
+ const restored=await fixture(t,{path:copy});
+ assert.deepEqual((await json(await restored.get())).active,snapshot);
+ assert.deepEqual(await json(await restored.req('/api/operators/inventory',undefined,restored.ops)),contents);
+ const restoredMenu=(await json(await restored.req('/api/catalog'))).catalog;
+ assert.equal(restoredMenu.find(p=>p.id==='fresa').cents,10000);
+ assert.equal((await json(await restored.sale(saleID))).folio,sale.folio);
+ assert.deepEqual((await json(await restored.get())).active,snapshot);
+ const closed=await json(await restored.close({requestId:randomUUID(),shiftId:started.id,countedCents:30000}));
+ assert.equal(closed.history[0].differenceCents,0);
+ assert.equal((await json(await f.get())).active.expectedCents,40000);
 });
