@@ -279,7 +279,7 @@ async function startOperators() {
  const views={pos:'panel-pos',crm:'crm',kitchen:'kitchen',menu:'operator-menu',inventory:'inventory','cash-register':'cash-register'};
  const actions={preparing:'Marcar en preparación',ready_pickup:'Marcar listo para recoger',out_for_delivery:'Marcar en reparto',completed:'Completar entrega'};
  const stockLabels={untracked:'Sin receta',deducted:'Descontado',hold:'Retenido por stock'};
- let currentView='pos',inventory=null,inventoryBusy=false,inventoryTicket=0,recipeDraft=new Map(),recipeProduct='',movementIntent=null;
+ let kitchenTick=null,currentView='pos',inventory=null,inventoryBusy=false,inventoryTicket=0,recipeDraft=new Map(),recipeProduct='',movementIntent=null;
  let posKey=null,orders=[],selected=null,loading=false,active=false,savePending=false,version=0,orderRevision=0;
  const ol=$('order-detail');
  const shopToggle=$('shop-toggle'),shopStatus=$('shop-status'),cashToday=$('cash-today');
@@ -487,6 +487,18 @@ async function startOperators() {
   if(active&&view==='cash-register')void loadRegister();
   if(active&&view==='menu')void loadOperatorMenu();
   if(active&&view==='inventory'&&!inventory)void refreshInventory();
+  if(kitchenTick!==null&&view!=='kitchen'){window.clearTimeout(kitchenTick);kitchenTick=null;}
+  if(view==='kitchen')scheduleKitchen();
+ }
+ function kitchenHasKeyboardFocus(){const focus=document.activeElement;return !!(focus?.matches?.(':focus-visible')&&$('kitchen-list').contains(focus));}
+ function scheduleKitchen(){
+  if(!active||currentView!=='kitchen'||kitchenTick!==null||!window.setTimeout)return;
+  kitchenTick=window.setTimeout(async()=>{
+   kitchenTick=null;
+   try{
+    if(active&&currentView==='kitchen'&&!document.hidden&&!fulfillmentLocks.size&&!kitchenHasKeyboardFocus())await refresh({background:true});
+   }finally{scheduleKitchen();}
+  },15000);
  }
  function operatorMessage(){return currentView==='kitchen'?kitchenMessage:crmMessage;}
  function nextStage(order){
@@ -784,16 +796,28 @@ async function startOperators() {
    }
   });
  }
- async function refresh() {
+ async function refresh({background=false}={}) {
   if(!active||loading)return;
-  const epoch=version,revision=orderRevision;void refreshOperatorSummary(epoch);loading=true;reload.disabled=true;$('kitchen-refresh').disabled=true;
+  const epoch=version,revision=orderRevision;if(!background)void refreshOperatorSummary(epoch);loading=true;reload.disabled=true;$('kitchen-refresh').disabled=true;
   try {
    const data=await api('/api/operators/orders');
    if(epoch!==version||revision!==orderRevision)return;
+   if(background&&(currentView!=='kitchen'||document.hidden||fulfillmentLocks.size||kitchenHasKeyboardFocus()))return;
+   if(background&&JSON.stringify(data.orders)===JSON.stringify(orders)){
+    if(kitchenMessage.getAttribute?.('data-sync-error')==='true'){kitchenMessage.textContent='Cola actualizada.';kitchenMessage.setAttribute('data-sync-error','false');}
+    return;
+   }
    orders=data.orders;renderOrders();
    crmMessage.textContent=orders.length?'Pedidos cargados: '+orders.length+'.':'Aún no hay pedidos.';
-   kitchenMessage.textContent='Cola actualizada.';
-  }catch(error){handle(error,operatorMessage(),epoch);}
+   kitchenMessage.textContent='Cola actualizada.';kitchenMessage.setAttribute('data-sync-error','false');
+  }catch(error){
+   if(background&&error.status!==401){
+    if(epoch!==version||currentView!=='kitchen')return;
+    const note='No se pudo actualizar Cocina. Se conservan los últimos pedidos.';
+    if(kitchenMessage.textContent!==note)kitchenMessage.textContent=note;
+    kitchenMessage.setAttribute('data-sync-error','true');
+   }else handle(error,operatorMessage(),epoch);
+  }
   finally{loading=false;reload.disabled=false;$('kitchen-refresh').disabled=false;if(epoch!==version&&active)void refresh();}
  }
  $('sign-in').disabled=false;authMessage.textContent='';

@@ -84,7 +84,7 @@ test('POS: calibración y reimpresión solo abren el diálogo y conservan folio 
  assert.equal(requests.filter(([path,m])=>path==='/api/operators/sales'&&m==='POST').length,1);
 });
 
-async function pilotPage(page,search,read){
+async function pilotPage(page,search,read,extras={}){
  const [html,js]=await Promise.all(['index.html','app.mjs'].map(name=>readFile(new URL('../public/'+name,import.meta.url),'utf8')));
  const tree=new Map([...html.matchAll(/<(\w+)[^<>]*?\bid="([^"]+)"/g)].map(([,tag,id])=>[id,new Element(tag)]));
  const get=id=>tree.get(id),document={body:{dataset:{page}},getElementById:get,createElement:tag=>new Element(tag)};
@@ -94,7 +94,7 @@ async function pilotPage(page,search,read){
   return data?.httpError?{ok:false,status:data.httpError,json:async()=>({error:data.error,code:data.code})}:{ok:true,json:async()=>data};
  };
  await runInNewContext('(async()=>{"use strict";\n'+js+'\n})()',{
-  document,window:{addEventListener(){}},fetch,location,URL,URLSearchParams,TextEncoder,crypto:{randomUUID,subtle:webcrypto.subtle}
+  document,window:{addEventListener(){},...extras.window},fetch,location,URL,URLSearchParams,TextEncoder,crypto:{randomUUID,subtle:webcrypto.subtle}
  },{filename:'public/app.mjs'});
  await new Promise(setImmediate);
  return {get,requests,location};
@@ -389,4 +389,26 @@ test('Tienda: congela los controles mientras crea Checkout y los recupera si fal
  release({httpError:503,error:'No se pudo abrir Stripe.'});await pending;
  assert.equal(mode.disabled,false);assert.equal(add.disabled,false);assert.equal(plus().disabled,false);
  assert.equal(page.get('count').textContent,1);assert.equal(page.location.destination,undefined);
+});
+
+test('Cocina refresca las comandas visibles sin imprimir y se detiene al salir',async()=>{
+ const timers=new Map();let token=0,checks=0,prints=0,orders=[];
+ const f=await pilotPage('pos','',(path,options)=>{
+  assert.equal(options.method,'GET');
+  if(path==='/api/catalog')return {catalog,stripe:false};
+  if(path==='/api/operators/orders'){checks++;return {orders};}
+  return {authenticated:true};
+ },{window:{setTimeout(fn,ms){assert.equal(ms,15000);timers.set(++token,fn);return token;},clearTimeout(id){timers.delete(id);},print(){prints++;}}});
+ assert.equal(checks,1);assert.equal(timers.size,0);
+ await f.get('view-kitchen').fire('click');
+ assert.equal(timers.size,1);
+ const next=async()=>{const [id,fn]=[...timers][0];timers.delete(id);await fn();};
+ orders=[{folio:'23b033dc-d440-4c7b-bf0e-3fdb532f71c9',source:'web',payment:'paid',fulfillmentStatus:'received',fulfillment:'pickup',refundStatus:'none',details:{lines:[{quantity:1,name:'Fresa y crema'}]}}];
+ await next();
+ assert.equal(checks,2);assert.equal(prints,0);assert.equal(timers.size,1);
+ assert.match(f.get('kitchen-list').text().join(' '),/Fresa y crema/);
+ const grid=f.get('kitchen-list').children[0];
+ await next();assert.equal(checks,3);assert.equal(f.get('kitchen-list').children[0],grid);
+ await f.get('view-pos').fire('click');
+ assert.equal(timers.size,0);
 });
