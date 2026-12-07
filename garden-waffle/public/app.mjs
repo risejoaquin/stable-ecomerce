@@ -197,7 +197,13 @@ function row(left,right){const d=el('div','','row');d.append(el('span',left),el(
 function render(){
  const out=$('lines');out.replaceChildren();
  let subtotal=0,count=0;
- for(const [id,n] of cart){const p=products.find(x=>x.id===id);if(!p)continue;subtotal+=p.cents*n;count+=n;const r=row(p.name+' × '+n,money(p.cents*n));for(const [symbol,offset] of [['−',-1],['+',1]]){const bt=button(symbol,()=>adjust(id,offset));bt.disabled=offset>0&&n>=productLimit(p);bt.setAttribute('aria-label',(offset<0?'Reducir ':'Agregar ')+p.name);r.append(bt);}out.append(r);}
+ for(const [id,n] of cart){const p=products.find(x=>x.id===id);if(!p)continue;subtotal+=p.cents*n;count+=n;const r=row(p.name+' × '+n,money(p.cents*n)), controls=el('div','','cart-qty');
+  for(const [action,offset] of [['minus',-1],['plus',1]]){
+   const bt=button('',()=>adjust(id,offset)),icon=el('span','','cart-qty-icon '+action);icon.setAttribute('aria-hidden','true');
+   bt.className='cart-qty-button';bt.append(icon);bt.disabled=offset>0&&n>=productLimit(p);
+   bt.setAttribute('aria-label',(offset<0?(n===1?'Quitar ':'Reducir '):'Agregar ')+p.name);controls.append(bt);
+  }
+  r.className+=' cart-line';r.append(controls);out.append(r);}
  if(!count)out.append(el('p','Tu carrito está vacío.'));
  const delivery=$('mode').value==='delivery';
  $('address-label').hidden=!delivery;$('address').required=delivery;

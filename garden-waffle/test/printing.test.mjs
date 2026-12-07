@@ -272,3 +272,24 @@ test('Menú de Caja cambia precio y agotado manual y actualiza el selector de ve
  assert.equal(page.get('pos-item').children[0].disabled,true);
  assert.match(page.get('pos-item').children[0].textContent,/112.50.*Agotado/);
 });
+
+test('Carrito: dibuja iconos con contraste, controla el límite y quita la última pieza',async()=>{
+ const css=await readFile(new URL('../public/style.css',import.meta.url),'utf8');
+ assert.match(css,/#lines \.cart-qty-button\{[^}]*width:44px;height:44px;[^}]*background:#fff;color:var\(--ink\)/);
+ assert.match(css,/\.cart-qty-icon\.plus::after\{transform:[^}]*rotate\(90deg\)/);
+ const page=await pilotPage('store','',()=>({catalog:[{...catalog[0],available:2}],stripe:true}));
+ const cart=page.get('lines'),add=()=>cart.find(n=>n['aria-label']==='Agregar Fresa y crema'),
+  remove=()=>cart.find(n=>n['aria-label']==='Quitar Fresa y crema'),
+  reduce=()=>cart.find(n=>n['aria-label']==='Reducir Fresa y crema');
+ await page.get('products').find(n=>n.textContent==='Agregar al carrito').fire('click');
+ assert.equal(remove().children[0].className,'cart-qty-icon minus');
+ assert.equal(add().children[0].className,'cart-qty-icon plus');
+ assert.equal(add().children[0]['aria-hidden'],'true');
+ await add().fire('click');
+ assert.equal(add().disabled,true);assert.match(cart.text().join(' '),/190\.00/);
+ await reduce().fire('click');
+ assert.equal(add().disabled,false);assert.match(cart.text().join(' '),/95\.00/);
+ await remove().fire('click');
+ assert.equal(page.get('count').textContent,0);assert.equal(page.get('checkout').disabled,true);
+ assert.match(cart.text().join(' '),/Tu carrito está vacío/);
+});
