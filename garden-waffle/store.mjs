@@ -1,6 +1,7 @@
 import {DatabaseSync} from 'node:sqlite';
 import {dirname} from 'node:path';
 import {mkdirSync} from 'node:fs';
+import {catalog as baseCatalog} from './domain.mjs';
 import {inventorySchema,makeInventory} from './inventory.mjs';
 export function openStore(path){
  if(path!==':memory:')mkdirSync(dirname(path),{recursive:true});
@@ -15,6 +16,10 @@ export function openStore(path){
 
  );
  ${inventorySchema}
+ CREATE TABLE IF NOT EXISTS gw_menu_options(
+  sku TEXT PRIMARY KEY, cents INTEGER NOT NULL CHECK(cents BETWEEN 1 AND 1000000),
+  paused INTEGER NOT NULL CHECK(paused IN (0,1)), revision INTEGER NOT NULL
+ );
  CREATE TABLE IF NOT EXISTS gw_pilot_settings(name TEXT PRIMARY KEY,val INTEGER NOT NULL CHECK(val IN (0,1)));
  CREATE TABLE IF NOT EXISTS gw_fulfillment (
   order_id TEXT PRIMARY KEY REFERENCES gw_orders(request_id),
@@ -48,8 +53,23 @@ export function openStore(path){
  const get=db.prepare(orderSelect+' WHERE request_id=?');
  const byFolio=db.prepare(orderSelect+' WHERE folio=?');
  const map=x=>x&&({...x,details:JSON.parse(x.payload)});
+ const inventory=makeInventory(db);
+ const options=db.prepare('SELECT cents,paused,revision FROM gw_menu_options WHERE sku=?');
+ const saveMenu=db.prepare(`INSERT INTO gw_menu_options(sku,cents,paused,revision) VALUES(?,?,?,1)
+   ON CONFLICT(sku) DO UPDATE SET cents=excluded.cents,paused=excluded.paused,revision=gw_menu_options.revision+1`);
+ const catalog=()=>baseCatalog.map(p=>{
+  const row=options.get(p.id),stock=inventory.availability(p.id),paused=row?.paused===1;
+  return {...p,cents:row?.cents??p.cents,paused,available:paused?0:stock,revision:row?.revision??0};
+ });
  return {
-  inventory:makeInventory(db),
+  inventory,catalog,
+  saveMenu(id,input){
+   const current=catalog().find(p=>p.id===id);
+   if(!current)return null;
+   if(current.revision!==input.revision)return false;
+   if(current.cents!==input.cents||current.paused!==input.paused)saveMenu.run(id,input.cents,input.paused?1:0);
+   return catalog();
+  },
   put(input){insert.run(input.request_id,input.fingerprint,input.folio,input.created,input.source,input.payment,input.fulfillment,input.total_minor,JSON.stringify(input.details));return map(get.get(input.request_id));},
   get:id=>map(get.get(id)),folio:folio=>map(byFolio.get(folio)),
   list:()=>db.prepare(orderSelect+' ORDER BY created DESC LIMIT 100').all().map(map),

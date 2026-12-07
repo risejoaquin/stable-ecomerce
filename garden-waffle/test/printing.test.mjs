@@ -248,3 +248,27 @@ test('Caja: el operador puede pausar la web y ver el efectivo registrado',async(
  assert.equal(open,false);
  assert.equal(page.get('shop-toggle').textContent,'Reanudar pedidos web');
 });
+
+test('Menú de Caja cambia precio y agotado manual y actualiza el selector de venta',async()=>{
+ let edited;
+ const rows=catalog.map(p=>({...p,revision:0,available:null,paused:false}));
+ const page=await pilotPage('pos','',(path,options)=>{
+  if(path==='/api/catalog'||path==='/api/operators/menu')return {catalog:rows,stripe:true};
+  if(path==='/api/operators/session')return {authenticated:true};
+  if(path==='/api/operators/orders')return {orders:[]};
+  if(path==='/api/operators/menu/fresa'){
+   edited=JSON.parse(options.body);Object.assign(rows[0],edited,{available:0,revision:1});
+   return {catalog:rows};
+  }
+  throw Error('Solicitud inesperada');
+ });
+ await page.get('view-menu').fire('click');await new Promise(setImmediate);
+ assert.equal(page.get('operator-menu').hidden,false);
+ const view=page.get('operator-menu-list').children[0];
+ view.find(n=>n.type==='number').value='112.50';view.find(n=>n.type==='checkbox').checked=true;
+ await view.fire('submit');
+ assert.deepEqual(edited,{cents:11250,paused:true,revision:0});
+ assert.match(page.get('operator-menu-message').textContent,/Menú actualizado/);
+ assert.equal(page.get('pos-item').children[0].disabled,true);
+ assert.match(page.get('pos-item').children[0].textContent,/112.50.*Agotado/);
+});

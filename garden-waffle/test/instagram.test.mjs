@@ -111,3 +111,16 @@ test('Instagram de prueba no crea pedido si la receta se agota tras cotizar',()=
   assert.equal(db.list().length,0);
  }finally{db.close();}
 });
+test('Instagram rechaza una confirmación con precio desactualizado y cotiza el nuevo precio',()=>{
+ const db=openStore(':memory:'),opts={db,now,accountId:'acct',profileId:'profile',allowedSender:'tester'};
+ const draft='PEDIDO; Producto: fresa; Cantidad: 1; Modalidad: recoger; Nombre: Prueba';
+ try{
+  processZernio({...opts,body:make('1',draft)});
+  const token=/CONFIRMO ([\da-f]{8})/.exec(db.zTake(now).reply)[1];
+  db.saveMenu('fresa',{cents:11000,paused:false,revision:0});
+  processZernio({...opts,body:make('2','CONFIRMO '+token,1)});
+  assert.match(db.zTake(now).reply,/precio cambió/);assert.equal(db.list().length,0);
+  processZernio({...opts,body:make('3',draft,2)});
+  assert.match(db.zTake(now).reply,/110\.00/);
+ }finally{db.close();}
+});

@@ -3,7 +3,7 @@ import {createServer} from 'node:http';
 import {randomUUID,timingSafeEqual,createHash,createHmac} from 'node:crypto';
 import {pathToFileURL} from 'node:url';
 import {readFile} from 'node:fs/promises';
-import {catalog,quote,validRequestId,operationalStatus,fulfillmentTargets,nextFulfillment} from './domain.mjs';
+import {quote,validRequestId,operationalStatus,fulfillmentTargets,nextFulfillment} from './domain.mjs';
 import {openStore} from './store.mjs';
 import {makeStripeRefunds} from './refunds.mjs';
 import {makeOperatorAuth} from './operators-auth.mjs';
@@ -119,7 +119,19 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
    const p=new URL(req.url,'http://localhost').pathname,m=req.method;
    if(p.startsWith('/api/operators/')&&await auth.route({req,res,p,m,respond,jsonBody}))return;
    if(m==='GET'&&p==='/healthz')return respond(db.ok()?200:503,{ok:db.ok()});
-   if(m==='GET'&&p==='/api/catalog')return respond(200,{catalog:catalog.map(p=>({...p,available:db.inventory.availability(p.id)})),stripe:canStripe,ordersOpen:db.ordersOpen(),demo:true,pickupAddress:clean(pickupAddress,170),...(mapEmbed?{pickupMapEmbed:mapEmbed}:{})});
+   if(m==='GET'&&p==='/api/catalog')return respond(200,{catalog:db.catalog().map(({revision,...p})=>p),stripe:canStripe,ordersOpen:db.ordersOpen(),demo:true,pickupAddress:clean(pickupAddress,170),...(mapEmbed?{pickupMapEmbed:mapEmbed}:{})});
+   if(m==='GET'&&p==='/api/operators/menu'){checkOps(req);return respond(200,{catalog:db.catalog()});}
+   const menuRoute=p.match(/^\/api\/operators\/menu\/([a-z0-9_-]{1,40})$/);
+   if(m==='POST'&&menuRoute){
+    checkOps(req);
+    if(!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type']??''))throw err(415,'Se espera JSON.');
+    const {body}=await jsonBody(req,512);
+    if(!Number.isSafeInteger(body?.cents)||body.cents<1||body.cents>1000000||typeof body?.paused!=='boolean'||!Number.isSafeInteger(body?.revision)||body.revision<0)throw err(400,'Indica un precio entre $0.01 y $10,000 MXN y el estado del producto.');
+    const result=db.zTransaction(()=>db.saveMenu(menuRoute[1],body));
+    if(result===null)throw err(404,'Producto no localizado.');
+    if(result===false)throw err(409,'El menú se editó en otra sesión. Actualízalo antes de guardar.',{code:'menu_conflict'});
+    return respond(200,{catalog:result});
+   }
    if(m==='GET'&&p==='/api/operators/orders'){checkOps(req);return respond(200,{orders:db.list().map(staffOrder)});}
    if(p==='/api/operators/shop'&&['GET','POST'].includes(m)){
     checkOps(req);
@@ -237,20 +249,28 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
     const {body}=await jsonBody(req);
     if(!body||!validRequestId(body.requestId))throw err(400,'Identificador de pedido inválido.');
     const mode=pos?'pickup':body.mode;
-    const prior=db.get(body.requestId);
-    let q;try{q=quote(body.items,mode,{includeLegacy:prior?.details?.lines?.some(l=>l.id==='chocolate')===true});}catch(e){throw err(400,e.message);}
     const name=pos?'Mostrador':clean(body.name,80),address=mode==='delivery'?clean(body.address,170):'';
     if(!name||(mode==='delivery'&&!address))throw err(400,'Completa los datos de prueba.');
     const cash=pos?body.cash:null;
-    if(pos&&(!Number.isSafeInteger(cash)||cash<q.total||cash>10000000))throw err(400,'El efectivo debe cubrir el total.');
-    const source=pos?'pos':'web',details={...q,name,address,cash,change:pos?cash-q.total:null};
-    const fingerprint=digest(JSON.stringify([source,mode,details])).toString('hex');
+    const source=pos?'pos':'web';
     const o=db.zTransaction(()=>{
-     const existing=db.get(body.requestId);
+     const existing=db.get(body.requestId),menu=db.catalog();
+     // Retries reproduce the original quote; only new purchases consult today's menu.
+     const prices=existing?existing.details.lines.map(l=>({id:l.id,name:l.name,cents:l.unit})):menu;
+     let q;try{q=quote(body.items,mode,{products:prices});}catch(e){throw err(400,e.message);}
+     if(!existing&&Object.hasOwn(body,'expectedUnits')){
+      const expected=body.expectedUnits;
+      if(!expected||typeof expected!=='object'||Array.isArray(expected)||Object.keys(expected).length!==q.lines.length||q.lines.some(l=>!Number.isSafeInteger(expected[l.id])))throw err(400,'Confirma los precios del pedido.');
+      if(q.lines.some(l=>expected[l.id]!==l.unit))throw err(409,'El precio del menú cambió. Revisa el nuevo total antes de confirmar.',{code:'menu_price_changed'});
+     }
+     if(pos&&(!Number.isSafeInteger(cash)||cash<q.total||cash>10000000))throw err(400,'El efectivo debe cubrir el total.');
+     const details={...q,name,address,cash,change:pos?cash-q.total:null};
+     const fingerprint=digest(JSON.stringify([source,mode,details])).toString('hex');
      if(existing){
       if(existing.fingerprint!==fingerprint)throw err(409,'Este identificador ya pertenece a otro intento.');
       return existing;
      }
+     if(q.lines.some(l=>menu.find(p=>p.id===l.id)?.paused))throw err(409,'Un producto del pedido está agotado. Ajusta las piezas antes de confirmar.',{code:'inventory_unavailable'});
      if(!pos&&!db.ordersOpen())throw err(409,'La cocina pausó los nuevos pedidos web. Conserva tu carrito.',{code:'store_closed'});
      const order=db.put({request_id:body.requestId,folio:randomUUID(),fingerprint,source,payment:pos?'cash':'unpaid',created:new Date().toISOString(),fulfillment:mode,total_minor:q.total,details});
      db.inventory.capture(order.request_id,order.details.lines);

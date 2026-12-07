@@ -10,8 +10,8 @@ export const catalog=Object.freeze([
 ]);
 export function validRequestId(value){return typeof value==='string'&&/^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i.test(value);}
 const legacy=Object.freeze({id:'chocolate',name:'Chocolate',cents:10500});
-export function quote(items,mode,{includeLegacy=false}={}){
- const choices=includeLegacy?[...catalog,legacy]:catalog;
+export function quote(items,mode,{includeLegacy=false,products=catalog}={}){
+ const choices=includeLegacy?[...products,legacy]:products;
  if(!['pickup','delivery'].includes(mode))throw new Error('Selecciona recogida o entrega.');
  if(!Array.isArray(items)||items.length<1||items.length>10)throw new Error('Agrega un producto.');
  const counts=new Map;

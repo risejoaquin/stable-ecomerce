@@ -32,9 +32,17 @@
     <button type="button" class="outline" id="view-pos" aria-controls="panel-pos" aria-pressed="true">Caja</button>
     <button type="button" class="outline" id="view-crm" aria-controls="crm" aria-pressed="false">Pedidos</button>
     <button type="button" class="outline" id="view-kitchen" aria-controls="kitchen" aria-pressed="false">Cocina</button>
+    <button type="button" class="outline" id="view-menu" aria-controls="operator-menu" aria-pressed="false">Menú</button>
     <button type="button" class="outline" id="view-inventory" aria-controls="inventory" aria-pressed="false">Inventario</button>
   </nav>
   <div class="checkout ops-workspace">
+    <section id="operator-menu" class="ops-card" aria-labelledby="operator-menu-title" hidden>
+      <h2 id="operator-menu-title">Precios y disponibilidad</h2>
+      <p class="ops-hint">Los cambios aplican a pedidos nuevos en tienda, caja e Instagram. Reanudar no repone ingredientes ni modifica tickets existentes.</p>
+      <button id="operator-menu-refresh" type="button" class="outline">Actualizar menú</button>
+      <p id="operator-menu-message" class="message" role="status"></p>
+      <div id="operator-menu-list"></div>
+    </section>
     <div id="panel-pos">
       <form id="cashier"><h2>Venta de mostrador</h2><p id="cash-today" class="ops-hint" role="status" hidden></p>
       <div class="cash-pick"><label>Producto<select id="pos-item"></select></label><label>Cantidad<input type="number" id="pos-qty" min="1" max="10" value="1" required></label>

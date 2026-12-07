@@ -6,6 +6,7 @@ dialog::backdrop{background:#26170ab0}#close-detail{display:block;margin:0 0 .75
 .card button+button{margin-left:.5rem;background:transparent;color:var(--ink)}
 #print-receipt{display:none}
 @page{size:auto;margin:0}
+.menu-editor{margin-top:.8rem}.menu-editor label{display:block;margin:.55rem 0}.menu-editor input[type=checkbox]{width:auto;margin-left:.6rem}
 @media print{
  @page{margin:0}
  html,body{margin:0!important;padding:0!important;background:#fff!important}

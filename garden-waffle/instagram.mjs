@@ -53,19 +53,19 @@ export function processZernio({db,body,profileId,accountId,allowedSender,now=Dat
   if(!db.zRegister(event,now))return {duplicate:true};
   const prior=db.zDraft(key);
   if(prior&&prior.sent>sent)return {ignored:true};
+  const menu=db.catalog();
   const unavailable=(id,qty)=>{
-   if(!catalog.some(p=>p.id===id))return true;
-   const cap=db.inventory?.availability(id);return Number.isSafeInteger(cap)&&cap<qty;
+   const p=menu.find(p=>p.id===id);return !p||p.paused||Number.isSafeInteger(p.available)&&p.available<qty;
   };
   let response;
   if(parsed.action==='menu'){
-   response='Menú de prueba: '+catalog.map(x=>x.name+' '+mx(x.cents)+(unavailable(x.id,1)?' (agotado)':'')).join(' · ')+'. '+form;
+   response='Menú de prueba: '+menu.map(x=>x.name+' '+mx(x.cents)+(unavailable(x.id,1)?' (agotado)':'')).join(' · ')+'. '+form;
   } else if(parsed.action==='draft'){
    const {product,qty,mode,name,address}=parsed;
    if(!product||!Number.isInteger(qty)||qty<1||qty>10||!mode||!name||(mode==='delivery'&&!address))response=form;
    else if(unavailable(product.id,qty))response='Por ahora no hay suficientes porciones de ese producto. Escribe MENU para consultar las opciones.';
    else{
-    const q=quote([{id:product.id,quantity:qty}],mode),token=randomUUID().slice(0,8);
+    const q=quote([{id:product.id,quantity:qty}],mode,{products:menu}),token=randomUUID().slice(0,8);
     db.zSaveDraft(key,token,sent,now+1800000,{mode,details:{...q,name,address:mode==='delivery'?address:'',cash:null,change:null}});
     response=qty+' × '+product.name+' · '+(mode==='delivery'?'Entrega '+mx(q.delivery):'Recoger')+' · Total '+mx(q.total)+'. Si está bien, responde CONFIRMO '+token+'. Es una prueba y no se hará ningún cobro.';
    }
@@ -75,6 +75,8 @@ export function processZernio({db,body,profileId,accountId,allowedSender,now=Dat
    response='Ese pedido ya se registró. Folio '+prior.folio.slice(0,8)+'. No se ha marcado como pagado.';
   }else if(prior.data.details.lines.some(l=>unavailable(l.id,l.quantity))){
    response='El producto se agotó antes de confirmar. No se registró el pedido ni se hizo ningún cobro.';
+  }else if(prior.data.details.lines.some(l=>menu.find(p=>p.id===l.id)?.cents!==l.unit)){
+   response='El precio cambió. Envía PEDIDO de nuevo para recibir un total actualizado. No se registró ni cobró el pedido.';
   }else{
    const req=randomUUID(),folio=randomUUID(),q=prior.data.details,ord=db.put({request_id:req,folio,fingerprint:event,source:'instagram',payment:'unpaid',created:new Date(now).toISOString(),fulfillment:prior.data.mode,total_minor:q.total,details:q});
    db.zConfirm(key,ord.folio,sent);

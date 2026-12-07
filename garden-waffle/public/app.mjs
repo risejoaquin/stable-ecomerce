@@ -137,7 +137,7 @@ function productLimit(p){
  return Number.isSafeInteger(p.available)?Math.max(0,Math.min(10,p.available)):10;
 }
 function availabilityText(p,operator=false){
- if(p?.active===false||p?.paused===true)return 'En pausa';
+ if(p?.active===false||p?.paused===true)return 'Agotado manualmente';
  if(p?.available===0)return 'Agotado';
  if(operator&&p?.available===null)return 'Sin receta registrada';
  if(operator&&Number.isSafeInteger(p?.available))return p.available+' disponibles';
@@ -156,6 +156,7 @@ function paintCatalog(){
  if(products.some(p=>p.id===old&&productLimit(p)>0))picker.value=old;
  else if(!picker.value||productLimit(products.find(p=>p.id===picker.value))===0)picker.value=products.find(p=>productLimit(p)>0)?.id??'';
 }
+function expectedUnits(lines){return Object.fromEntries(lines.map(({id})=>[id,products.find(p=>p.id===id)?.cents]));}
 function items(){return [...cart].map(([id,quantity])=>({id,quantity}));}
 function detail(p){
  const panel=$('detail'),d=$('product-detail'),h=el('h2',productTitle(p));h.id='detail-title';
@@ -225,12 +226,12 @@ $('order').addEventListener('submit',async e=>{
  try{
   const payload={items:items().sort((a,b)=>a.id.localeCompare(b.id)),mode:$('mode').value,name:$('customer').value.trim(),address:$('mode').value==='delivery'?$('address').value.trim():''};
   const requestId=await checkoutId(payload);
-  const data=await api('/api/checkout',{body:{requestId,...payload}});
+  const data=await api('/api/checkout',{body:{requestId,...payload,expectedUnits:expectedUnits(payload.items)}});
   checkoutFolio=data.folio;saveCart();location.assign(data.url);
  }catch(error){
   msg.textContent=error.message;
   if(error.code==='store_closed')ordersOpen=false;
-  if(error.code==='inventory_unavailable'){try{products=(await api('/api/catalog')).catalog;paintCatalog();}catch{} }
+  if(['inventory_unavailable','menu_price_changed'].includes(error.code)){try{products=(await api('/api/catalog')).catalog;paintCatalog();}catch{} }
   if(['checkout_expired','checkout_failed'].includes(error.code)){
    checkoutIntent=null;checkoutFolio=null;saveCart();
   }else if(['checkout_processing','checkout_paid','checkout_retry_window_closed'].includes(error.code)&&validFolio(error.folio)){
@@ -248,14 +249,45 @@ async function startOperators() {
  const refundLabels={none:'Sin reembolso',partial:'Reembolso parcial',full:'Reembolso total',pending:'Reembolso en proceso',failed:'Reembolso fallido',submitting:'Enviando',requires_action:'Requiere acción',succeeded:'Completado',canceled:'Cancelado'};
  const posCart=new Map(),refundAttempts=new Map(),refundLocks=new Set(),fulfillmentLocks=new Set();
  const kitchenMessage=$('kitchen-message'),inventoryMessage=$('inventory-message');
- const views={pos:'panel-pos',crm:'crm',kitchen:'kitchen',inventory:'inventory'};
+ const views={pos:'panel-pos',crm:'crm',kitchen:'kitchen',menu:'operator-menu',inventory:'inventory'};
  const actions={preparing:'Marcar en preparación',ready_pickup:'Marcar listo para recoger',out_for_delivery:'Marcar en reparto',completed:'Completar entrega'};
  const stockLabels={untracked:'Sin receta',deducted:'Descontado',hold:'Retenido por stock'};
  let currentView='pos',inventory=null,inventoryBusy=false,inventoryTicket=0,recipeDraft=new Map(),recipeProduct='',movementIntent=null;
  let posKey=null,orders=[],selected=null,loading=false,active=false,savePending=false,version=0,orderRevision=0;
  const ol=$('order-detail');
  const shopToggle=$('shop-toggle'),shopStatus=$('shop-status'),cashToday=$('cash-today');
- let shopState=null,shopBusy=false;
+ let shopState=null,shopBusy=false,menuBusy=false;
+ const menuList=$('operator-menu-list'),menuMessage=$('operator-menu-message'),menuReload=$('operator-menu-refresh');
+ function showMenu(rows){
+  if(!Array.isArray(rows))throw Error('No se pudo leer el menú.');
+  products=rows;paintCatalog();renderSale();menuList.replaceChildren();
+  for(const p of rows){
+   const form=el('form','','ops-card menu-editor'),priceLabel=el('label','Precio (MXN)'),price=el('input');
+   price.type='number';price.min='0.01';price.max='10000';price.step='0.01';price.required=true;price.value=(p.cents/100).toFixed(2);priceLabel.append(price);
+   const state=el('label','Marcar como agotado'),paused=el('input');paused.type='checkbox';paused.checked=p.paused===true;state.append(paused);
+   const submit=el('button','Guardar '+p.name,'btn');submit.type='submit';
+   form.append(el('h3',productTitle(p)),el('p',availabilityText(p,true)||'Disponible','ops-hint'),priceLabel,state,submit);
+   form.addEventListener('submit',async e=>{
+    e.preventDefault();if(menuBusy||!active)return;
+    const amount=cents(price.value);
+    if(!amount||amount>1000000){menuMessage.textContent='Usa un precio entre $0.01 y $10,000 MXN.';return;}
+    const epoch=version;menuBusy=true;submit.disabled=true;menuReload.disabled=true;
+    try{
+     const result=await api('/api/operators/menu/'+encodeURIComponent(p.id),{body:{cents:amount,paused:paused.checked,revision:p.revision}});
+     if(active&&epoch===version){showMenu(result.catalog);menuMessage.textContent='Menú actualizado. El cambio aplica a pedidos nuevos.';menuReload.focus();}
+    }catch(error){handle(error,menuMessage,epoch);}
+    finally{menuBusy=false;submit.disabled=false;menuReload.disabled=false;}
+   });
+   menuList.append(form);
+  }
+ }
+ async function loadOperatorMenu(){
+  if(!active||menuBusy)return;const epoch=version;menuBusy=true;menuReload.disabled=true;
+  try{const result=await api('/api/operators/menu');if(active&&epoch===version){showMenu(result.catalog);menuMessage.textContent='Menú actualizado.';}}
+  catch(error){handle(error,menuMessage,epoch);}
+  finally{menuBusy=false;menuReload.disabled=false;}
+ }
+ menuReload.addEventListener('click',loadOperatorMenu);
  function showShop(state){
   if(typeof state!=='boolean')return;
   shopState=state;shopToggle.hidden=false;
@@ -289,6 +321,7 @@ async function startOperators() {
   active=next;version++;
   login.hidden=next;panel.hidden=!next;authMessage.textContent=message;authMessage.hidden=!message;
   if(!next){
+   menuList.replaceChildren();menuMessage.textContent='';
    shopState=null;shopToggle.hidden=true;shopStatus.textContent='';if(cashToday){cashToday.hidden=true;cashToday.textContent='';}
    inventory=null;inventoryTicket++;inventoryBusy=false;inventoryControls(false);recipeDraft.clear();recipeProduct='';movementIntent=null;$('inventory-content').hidden=true;
    for(const id of ['stock-list','recipe-lines','movement-list','movement-ingredient','recipe-ingredient','recipe-product'])$(id).replaceChildren();
@@ -307,6 +340,7 @@ async function startOperators() {
  function switchView(view){
   currentView=view;
   for(const [name,id] of Object.entries(views)){$(id).hidden=name!==view;$('view-'+name).setAttribute('aria-pressed',String(name===view));}
+  if(active&&view==='menu')void loadOperatorMenu();
   if(active&&view==='inventory'&&!inventory)void refreshInventory();
  }
  function operatorMessage(){return currentView==='kitchen'?kitchenMessage:crmMessage;}
@@ -462,7 +496,7 @@ async function startOperators() {
  }
  function syncProductAvailability(){
   const byId=new Map(inventory.products.map(p=>[p.id,p]));
-  products=products.map(p=>byId.has(p.id)?{...p,available:byId.get(p.id).available}:p);
+  products=products.map(p=>byId.has(p.id)?{...p,available:p.paused?0:byId.get(p.id).available}:p);
   paintCatalog();renderSale();
  }
  function showRecipeDraft(){
@@ -646,12 +680,17 @@ async function startOperators() {
   const items=[...posCart].map(([id,quantity])=>({id,quantity}));
   posKey??=crypto.randomUUID();savePending=true;renderSale();
   try {
-   const order=await api('/api/operators/sales',{body:{requestId:posKey,items,cash:received}});
+   const order=await api('/api/operators/sales',{body:{requestId:posKey,items,cash:received,expectedUnits:expectedUnits(items)}});
    if(epoch!==version)return;
    posKey=null;posCart.clear();cash.value='';posMessage.textContent='Venta guardada · '+short(order.folio)+'.';showTicket(order);void refresh();
    if(inventory)void refreshInventory();
    else if(products.some(p=>Number.isSafeInteger(p.available))){try{const snapshot=await api('/api/catalog');if(epoch===version){products=snapshot.catalog;paintCatalog();}}catch{}}
-  }catch(error){handle(error,posMessage,epoch);}
+  }catch(error){
+   handle(error,posMessage,epoch);
+   if(['inventory_unavailable','menu_price_changed'].includes(error.code)&&active&&epoch===version){
+    try{const snapshot=await api('/api/catalog');if(active&&epoch===version){products=snapshot.catalog;paintCatalog();}}catch{}
+   }
+  }
   finally{savePending=false;renderSale();}
  });
  reload.addEventListener('click',refresh);
