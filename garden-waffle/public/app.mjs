@@ -43,11 +43,17 @@ function releaseReturnedPayment(folio,{clearCart=false}={}){
  }
  checkoutHeld=false;render();
 }
-function setPickupAddress(address){
+function setPickupAddress(address,embed){
  pickupAddress=typeof address==='string'?address.trim():'';
  const stamp=$('pickup-address'),directions=$('pickup-directions');
  stamp.textContent=pickupAddress;stamp.hidden=!pickupAddress;directions.hidden=!pickupAddress;
  $('pickup-unavailable').hidden=Boolean(pickupAddress);
+ const frame=$('pickup-map');
+ try{
+  const u=new URL(embed);
+  if(!pickupAddress||u.origin!=='https://www.google.com'||u.pathname!=='/maps/embed'||u.username||u.password||u.hash||!u.searchParams.has('pb')||[...u.searchParams.keys()].some(k=>k!=='pb'))throw Error();
+  frame.src=u.href;frame.hidden=false;
+ }catch{frame.removeAttribute('src');frame.hidden=true;}
  if(pickupAddress){
   const map=new URL('https://www.google.com/maps/dir/');
   map.search=new URLSearchParams({api:'1',destination:pickupAddress}).toString();
@@ -162,7 +168,7 @@ function render(){
 }
 try{
  const data=await api('/api/catalog');products=data.catalog;stripe=data.stripe;
- if(isStore)setPickupAddress(data.pickupAddress);
+ if(isStore)setPickupAddress(data.pickupAddress,data.pickupMapEmbed);
  for(const p of products){
   const c=el('article','','card');
   c.append(illustration(p.color),el('p',p.tag,'meta'),el('h3',productTitle(p)),el('p',p.description),el('strong',money(p.cents)),el('br'),button('Agregar al carrito',()=>adjust(p.id,1)),button('Ver detalle',()=>detail(p)));

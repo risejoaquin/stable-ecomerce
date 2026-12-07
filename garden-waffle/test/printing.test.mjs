@@ -92,7 +92,7 @@ test('Tienda: muestra las dos opciones, enlaza solo la dirección configurada y 
  const address='Punto ficticio, Empalme, Sonora',folio=randomUUID();
  let fulfillmentStatus='preparing',refundStatus='none',fulfillment='pickup';
  const page=await pilotPage('store','?pedido='+folio,path=>{
-  if(path==='/api/catalog')return {catalog:[{...catalog[0],title:'Waffle de Fresa y Crema'},{id:'pollo_picante',title:'Chicken Waffle Spicy Honey',name:'Chicken Waffle Spicy Honey',tag:'Salado',color:'spicy',cents:10500}],pickupAddress:address,stripe:true};
+  if(path==='/api/catalog')return {catalog:[{...catalog[0],title:'Waffle de Fresa y Crema'},{id:'pollo_picante',title:'Chicken Waffle Spicy Honey',name:'Chicken Waffle Spicy Honey',tag:'Salado',color:'spicy',cents:10500}],pickupAddress:address,pickupMapEmbed:'https://www.google.com/maps/embed?pb=mapa-demo',stripe:true};
   if(path==='/api/status/'+folio)return {folio,payment:'paid',fulfillmentStatus,fulfillment,refundStatus};
   throw Error('Solicitud inesperada');
  });
@@ -100,6 +100,8 @@ test('Tienda: muestra las dos opciones, enlaza solo la dirección configurada y 
  assert.equal(page.get('pickup-address').textContent,address);
  const map=new URL(page.get('pickup-directions').href);
  assert.equal(map.origin,'https://www.google.com');
+ assert.equal(page.get('pickup-map').hidden,false);
+ assert.equal(page.get('pickup-map').src,'https://www.google.com/maps/embed?pb=mapa-demo');
  assert.equal(map.searchParams.get('api'),'1');
  assert.equal(map.searchParams.get('destination'),address);
  assert.equal(page.requests.some(path=>path.startsWith('https:')),false);
@@ -119,6 +121,10 @@ test('Tienda: muestra las dos opciones, enlaza solo la dirección configurada y 
  const unconfigured=await pilotPage('store','',()=>({catalog,stripe:false}));
  assert.equal(unconfigured.get('pickup-directions').href,undefined);
  assert.equal(unconfigured.get('pickup-directions').hidden,true);
+ assert.equal(unconfigured.get('pickup-map').hidden,true);
+ const unsafe=await pilotPage('store','',()=>({catalog,pickupAddress:address,pickupMapEmbed:'https://example.com/maps/embed?pb=demo'}));
+ assert.equal(unsafe.get('pickup-map').hidden,true);
+ assert.equal(unsafe.get('pickup-directions').hidden,false);
  assert.equal(unconfigured.get('pickup-unavailable').hidden,false);
 });
 

@@ -67,3 +67,5 @@ dialog::backdrop{background:#26170ab0}#close-detail{display:block;margin:0 0 .75
 .spicy .waffle i:nth-child(3){transform:rotate(12deg);bottom:21%;left:26%}
 .spicy .waffle i:nth-child(4){display:none}
 @media(max-width:380px){.operator .crm-filters label:first-child{grid-column:auto}}
+
+.pickup-map{display:block;width:100%;height:clamp(225px,55vw,330px);border:1px solid var(--line);border-radius:6px;background:var(--soft);margin:1rem 0}

@@ -30,7 +30,15 @@ export function validStripeSignature(raw,header,secret,now=Date.now()){
  const mac=createHmac('sha256',secret).update(time+'.').update(raw).digest('hex');
  return fields.some(([k,v])=>k==='v1'&&same(mac,v));
 }
-export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site='',pickupAddress='',fetcher=fetch,zernio={}}){
+function googlePickupEmbed(value){
+ if(typeof value!=='string'||value.length>2048)return '';
+ try{
+  const u=new URL(value.trim());
+  return u.origin==='https://www.google.com'&&u.pathname==='/maps/embed'&&!u.username&&!u.password&&!u.hash&&u.searchParams.has('pb')&&[...u.searchParams.keys()].every(k=>k==='pb')?u.href:'';
+ }catch{return '';}
+}
+export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site='',pickupAddress='',pickupMapEmbed='',fetcher=fetch,zernio={}}){
+ const mapEmbed=pickupAddress.trim()?googlePickupEmbed(pickupMapEmbed):'';
  const canStripe=/^(?:sk|rk)_test_/.test(stripeKey)&&/^whsec_/.test(webhookSecret)&&/^https:\/\/[^/]+$/.test(site);
  const igReady=isZernioPilotReady(zernio);
  const auth=makeOperatorAuth({operatorKey,site});
@@ -101,13 +109,13 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
  }
  const app=createServer({requestTimeout:18000,headersTimeout:8000},async(req,res)=>{
   res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('X-Frame-Options','DENY');res.setHeader('Permissions-Policy','camera=(), microphone=(), geolocation=(), payment=()');if(site.startsWith('https://'))res.setHeader('Strict-Transport-Security','max-age=31536000');res.setHeader('Referrer-Policy','no-referrer');
-  res.setHeader('Content-Security-Policy',"default-src 'self'; base-uri 'none'; frame-ancestors 'none'; object-src 'none'; form-action 'self'");
+  res.setHeader('Content-Security-Policy',"default-src 'self'; base-uri 'none'; frame-ancestors 'none'; object-src 'none'; frame-src https://www.google.com/maps/embed; form-action 'self'");
   const respond=(n,v)=>{res.writeHead(n,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(v));};
   try{
    const p=new URL(req.url,'http://localhost').pathname,m=req.method;
    if(p.startsWith('/api/operators/')&&await auth.route({req,res,p,m,respond,jsonBody}))return;
    if(m==='GET'&&p==='/healthz')return respond(db.ok()?200:503,{ok:db.ok()});
-   if(m==='GET'&&p==='/api/catalog')return respond(200,{catalog,stripe:canStripe,demo:true,pickupAddress:clean(pickupAddress,170)});
+   if(m==='GET'&&p==='/api/catalog')return respond(200,{catalog,stripe:canStripe,demo:true,pickupAddress:clean(pickupAddress,170),...(mapEmbed?{pickupMapEmbed:mapEmbed}:{})});
    if(m==='GET'&&p==='/api/operators/orders'){checkOps(req);return respond(200,{orders:db.list().map(staffOrder)});}
    const fulfillmentRoute=p.match(/^\/api\/operators\/orders\/([a-f\d-]{36})\/fulfillment$/i);
    if(m==='POST'&&fulfillmentRoute){
@@ -206,7 +214,7 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  const db=openStore(process.env.GW_DB_PATH||'./data/garden.sqlite');
- const app=makeServer({db,operatorKey:process.env.GW_OPERATOR_KEY,stripeKey:process.env.GW_STRIPE_TEST_KEY,webhookSecret:process.env.GW_STRIPE_WEBHOOK_SECRET,site:process.env.GW_PUBLIC_URL,pickupAddress:process.env.GW_PICKUP_ADDRESS,zernio:{secret:process.env.GW_ZERNIO_WEBHOOK_SECRET,apiKey:process.env.GW_ZERNIO_API_KEY,accountId:process.env.GW_ZERNIO_ACCOUNT_ID,profileId:process.env.GW_ZERNIO_PROFILE_ID,allowedSender:process.env.GW_ZERNIO_TEST_SENDER_ID}});
+ const app=makeServer({db,operatorKey:process.env.GW_OPERATOR_KEY,stripeKey:process.env.GW_STRIPE_TEST_KEY,webhookSecret:process.env.GW_STRIPE_WEBHOOK_SECRET,site:process.env.GW_PUBLIC_URL,pickupAddress:process.env.GW_PICKUP_ADDRESS,pickupMapEmbed:process.env.GW_PICKUP_MAP_EMBED_URL,zernio:{secret:process.env.GW_ZERNIO_WEBHOOK_SECRET,apiKey:process.env.GW_ZERNIO_API_KEY,accountId:process.env.GW_ZERNIO_ACCOUNT_ID,profileId:process.env.GW_ZERNIO_PROFILE_ID,allowedSender:process.env.GW_ZERNIO_TEST_SENDER_ID}});
  app.listen(Number(process.env.PORT||3000),'0.0.0.0',()=>console.log('Garden Waffle listo'));
  process.once('SIGTERM',()=>app.close(()=>{db.close();process.exit(0);}));
 }
