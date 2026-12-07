@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {createHmac} from 'node:crypto';
+import {createHmac,randomUUID} from 'node:crypto';
 import {openStore} from '../store.mjs';
 import {processZernio,validZernio,validZernioEnvelope,isZernioPilotReady,deliverZernioReply} from '../instagram.mjs';
 const now=Date.parse('2026-12-07T14:00:00Z'), secret='use-a-separate-test-secret';
@@ -93,4 +93,21 @@ test('salida sólo alcanza la cuenta del piloto y no sigue redirecciones',async(
  assert.equal(discarded,1);
  assert.equal(await deliverZernioReply({...cfg,row,fetcher:async()=>({ok:false})}),'failed');
  assert.equal(await deliverZernioReply({...cfg,row,fetcher:async()=>{throw new Error('provider private data');}}),'unknown');
+});
+
+test('Instagram de prueba no crea pedido si la receta se agota tras cotizar',()=>{
+ const db=openStore(':memory:'),opts={db,now,accountId:'acct',profileId:'profile',allowedSender:'tester'};
+ try{
+  db.zTransaction(()=>{
+   db.inventory.setupIngredient({id:'masa',name:'Masa',unit:'g'});
+   db.inventory.setRecipe('fresa',{ingredients:[{ingredientId:'masa',quantity:20}]});
+   db.inventory.movement({requestId:randomUUID(),ingredientId:'masa',kind:'receipt',quantity:20});
+  });
+  processZernio({...opts,body:make('1','PEDIDO; Producto: fresa; Cantidad: 1; Modalidad: recoger; Nombre: QA')});
+  const token=/CONFIRMO ([\da-f]{8})/.exec(db.zTake(now).reply)[1];
+  db.zTransaction(()=>db.inventory.movement({requestId:randomUUID(),ingredientId:'masa',kind:'adjustment',quantity:-20,note:'Conteo de QA'}));
+  processZernio({...opts,body:make('2','CONFIRMO '+token,1)});
+  assert.match(db.zTake(now).reply,/se agotó antes de confirmar/);
+  assert.equal(db.list().length,0);
+ }finally{db.close();}
 });

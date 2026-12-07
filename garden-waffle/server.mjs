@@ -1,3 +1,4 @@
+import {sonoraCashDay} from './cash-report.mjs';
 import {createServer} from 'node:http';
 import {randomUUID,timingSafeEqual,createHash,createHmac} from 'node:crypto';
 import {pathToFileURL} from 'node:url';
@@ -45,7 +46,8 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
  const attempts=new Map();
  const checkOps=req=>auth.check(req);
  const refunds=makeStripeRefunds({db,stripeKey,fetcher});
- const staffOrder=o=>({...publicOrder(o),fulfillmentUpdatedAt:o.fulfillment_changed??null,details:o.details,...refunds.summary(o)});
+ const stockStatus=o=>{const status=db.inventory.state(o.request_id);return status==='open'?'untracked':status;};
+ const staffOrder=o=>({...publicOrder(o),inventoryStatus:stockStatus(o),fulfillmentUpdatedAt:o.fulfillment_changed??null,details:o.details,...refunds.summary(o)});
  function orderView(o){
   const result=publicOrder(o);
   if(o.source==='web'&&o.payment==='paid'){
@@ -66,7 +68,9 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
  }
  function recordCheckout(o,s,state){
   if(state==='paid'){
-   db.zTransaction(()=>{db.pay(o.request_id,s.id,s.amount_total);refunds.notePaid(o,s.payment_intent);});
+   db.zTransaction(()=>{const paidNow=db.pay(o.request_id,s.id,s.amount_total);
+     refunds.notePaid(o,s.payment_intent);
+     if(paidNow)db.inventory.settle(db.get(o.request_id));});
   }else if(o.payment!=='paid')db.checkoutStage(o.request_id,state);
  }
  async function stripeCheckoutRequest(path,init={}){
@@ -115,8 +119,47 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
    const p=new URL(req.url,'http://localhost').pathname,m=req.method;
    if(p.startsWith('/api/operators/')&&await auth.route({req,res,p,m,respond,jsonBody}))return;
    if(m==='GET'&&p==='/healthz')return respond(db.ok()?200:503,{ok:db.ok()});
-   if(m==='GET'&&p==='/api/catalog')return respond(200,{catalog,stripe:canStripe,demo:true,pickupAddress:clean(pickupAddress,170),...(mapEmbed?{pickupMapEmbed:mapEmbed}:{})});
+   if(m==='GET'&&p==='/api/catalog')return respond(200,{catalog:catalog.map(p=>({...p,available:db.inventory.availability(p.id)})),stripe:canStripe,ordersOpen:db.ordersOpen(),demo:true,pickupAddress:clean(pickupAddress,170),...(mapEmbed?{pickupMapEmbed:mapEmbed}:{})});
    if(m==='GET'&&p==='/api/operators/orders'){checkOps(req);return respond(200,{orders:db.list().map(staffOrder)});}
+   if(p==='/api/operators/shop'&&['GET','POST'].includes(m)){
+    checkOps(req);
+    if(m==='POST'){
+      if(!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type']??''))throw err(415,'Se espera JSON.');
+      const {body}=await jsonBody(req,512);
+      if(typeof body?.ordersOpen!=='boolean')throw err(400,'Indica si se aceptan pedidos web.');
+      db.setOrdersOpen(body.ordersOpen);
+    }
+    return respond(200,{ordersOpen:db.ordersOpen()});
+   }
+   if(m==='GET'&&p==='/api/operators/cash-summary'){
+    checkOps(req);
+    const {date,timezone,start,end}=sonoraCashDay();
+    return respond(200,{date,timezone,...db.cashSalesRange(start,end)});
+   }
+   if(m==='GET'&&p==='/api/operators/inventory'){checkOps(req);return respond(200,db.inventory.dto());}
+   const recipeRoute=p.match(/^\/api\/operators\/inventory\/recipes\/([a-z0-9_-]{1,40})$/);
+   const stockRetryRoute=p.match(/^\/api\/operators\/orders\/([a-f\d-]{36})\/inventory\/retry$/i);
+   if(m==='POST'&&(p==='/api/operators/inventory/ingredients'||p==='/api/operators/inventory/movements'||recipeRoute||stockRetryRoute)){
+    checkOps(req);
+    if(!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type']??''))throw err(415,'Se espera JSON.');
+    const {body}=await jsonBody(req,8192);
+    const changed=db.zTransaction(()=>{
+     if(stockRetryRoute){
+      const o=db.folio(stockRetryRoute[1]);
+      if(!o)throw err(404,'Pedido no localizado.');
+      if(o.source!=='web'||o.payment!=='paid'||!['hold','deducted'].includes(stockStatus(o)))throw err(409,'El pedido no tiene un descuento de stock pendiente.');
+      if(['full','pending'].includes(refunds.summary(o).refundStatus))throw err(409,'Este pedido está retenido por un reembolso.');
+      db.inventory.settle(o);
+      if(stockStatus(o)==='hold')throw err(409,'Faltan ingredientes. Registra la entrada y vuelve a intentar.',{code:'inventory_unavailable'});
+      return {order:staffOrder(o)};
+     }
+     if(recipeRoute)db.inventory.setRecipe(recipeRoute[1],body);
+     else if(p.endsWith('/ingredients'))db.inventory.setupIngredient(body);
+     else db.inventory.movement(body);
+     return {inventory:db.inventory.dto()};
+    });
+    return respond(200,changed);
+   }
    const fulfillmentRoute=p.match(/^\/api\/operators\/orders\/([a-f\d-]{36})\/fulfillment$/i);
    if(m==='POST'&&fulfillmentRoute){
     checkOps(req);
@@ -129,6 +172,7 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
      if(!o)throw err(404,'Pedido no localizado.');
      const current=operationalStatus(o);
      if(target===current)return staffOrder(o);
+     if(stockStatus(o)==='hold')throw err(409,'Este pedido está retenido por falta de ingredientes.',{code:'inventory_hold'});
      if(current==='awaiting_payment')throw err(409,'El pedido no tiene un pago confirmado.',{code:'fulfillment_unpaid'});
      if(o.source==='web'&&['pending','full'].includes(refunds.summary(o).refundStatus))throw err(409,'El reembolso en proceso o total impide avanzar este pedido.',{code:'fulfillment_refund_hold'});
      if(target!==nextFulfillment(o))throw err(409,'Ese paso no corresponde al estado o modalidad del pedido.',{code:'fulfillment_invalid_transition'});
@@ -201,8 +245,18 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
     if(pos&&(!Number.isSafeInteger(cash)||cash<q.total||cash>10000000))throw err(400,'El efectivo debe cubrir el total.');
     const source=pos?'pos':'web',details={...q,name,address,cash,change:pos?cash-q.total:null};
     const fingerprint=digest(JSON.stringify([source,mode,details])).toString('hex');
-    const o=db.put({request_id:body.requestId,folio:randomUUID(),fingerprint,source,payment:pos?'cash':'unpaid',created:new Date().toISOString(),fulfillment:mode,total_minor:q.total,details});
-    if(o.fingerprint!==fingerprint)throw err(409,'Este identificador ya pertenece a otro intento.');
+    const o=db.zTransaction(()=>{
+     const existing=db.get(body.requestId);
+     if(existing){
+      if(existing.fingerprint!==fingerprint)throw err(409,'Este identificador ya pertenece a otro intento.');
+      return existing;
+     }
+     if(!pos&&!db.ordersOpen())throw err(409,'La cocina pausó los nuevos pedidos web. Conserva tu carrito.',{code:'store_closed'});
+     const order=db.put({request_id:body.requestId,folio:randomUUID(),fingerprint,source,payment:pos?'cash':'unpaid',created:new Date().toISOString(),fulfillment:mode,total_minor:q.total,details});
+     db.inventory.capture(order.request_id,order.details.lines);
+     if(pos)db.inventory.settle(order);
+     return order;
+    });
     return respond(200,pos?staffOrder(o):{...publicOrder(o),url:await checkout(o)});
    }
    if(m==='GET'&&urls[p]){const [f,mime]=urls[p];const buf=await readFile(new URL('./public/'+f,import.meta.url));res.writeHead(200,{'Content-Type':mime,'Cache-Control':f==='index.html'?'no-store':'no-cache'});res.end(p==='/caja'?buf.toString('utf8').replace('data-page="store"','data-page="pos"'):buf);return;}

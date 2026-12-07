@@ -1,6 +1,7 @@
 import {DatabaseSync} from 'node:sqlite';
 import {dirname} from 'node:path';
 import {mkdirSync} from 'node:fs';
+import {inventorySchema,makeInventory} from './inventory.mjs';
 export function openStore(path){
  if(path!==':memory:')mkdirSync(dirname(path),{recursive:true});
  const db=new DatabaseSync(path);
@@ -13,6 +14,8 @@ export function openStore(path){
   payload TEXT NOT NULL, stripe_session TEXT UNIQUE
 
  );
+ ${inventorySchema}
+ CREATE TABLE IF NOT EXISTS gw_pilot_settings(name TEXT PRIMARY KEY,val INTEGER NOT NULL CHECK(val IN (0,1)));
  CREATE TABLE IF NOT EXISTS gw_fulfillment (
   order_id TEXT PRIMARY KEY REFERENCES gw_orders(request_id),
   stage TEXT NOT NULL CHECK (stage IN ('preparing','ready_pickup','out_for_delivery','completed')),
@@ -46,9 +49,14 @@ export function openStore(path){
  const byFolio=db.prepare(orderSelect+' WHERE folio=?');
  const map=x=>x&&({...x,details:JSON.parse(x.payload)});
  return {
+  inventory:makeInventory(db),
   put(input){insert.run(input.request_id,input.fingerprint,input.folio,input.created,input.source,input.payment,input.fulfillment,input.total_minor,JSON.stringify(input.details));return map(get.get(input.request_id));},
   get:id=>map(get.get(id)),folio:folio=>map(byFolio.get(folio)),
   list:()=>db.prepare(orderSelect+' ORDER BY created DESC LIMIT 100').all().map(map),
+  ordersOpen:()=>db.prepare("SELECT val FROM gw_pilot_settings WHERE name='web_open'").get()?.val!==0,
+  setOrdersOpen(open){db.prepare("INSERT INTO gw_pilot_settings(name,val) VALUES('web_open',?) ON CONFLICT(name) DO UPDATE SET val=excluded.val").run(open?1:0);},
+  cashSalesRange(start,end){return db.prepare("SELECT count(*) AS sales,coalesce(sum(total_minor),0) AS totalCents FROM gw_orders WHERE source='pos' AND payment='cash' AND created>=? AND created<?").get(start,end);},
+
   checkout(id,session){db.prepare('UPDATE gw_orders SET stripe_session=? WHERE request_id=? AND (stripe_session IS NULL OR stripe_session=?)').run(session,id,session);return map(get.get(id));},
   pay(id,session,amount){return db.prepare("UPDATE gw_orders SET payment='paid' WHERE request_id=? AND source='web' AND stripe_session=? AND total_minor=? AND payment='unpaid'").run(id,session,amount).changes;},
   fulfillmentStage(id,stage,when){db.prepare(`INSERT INTO gw_fulfillment VALUES (?,?,?)

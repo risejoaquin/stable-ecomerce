@@ -19,7 +19,7 @@
 <div class="tracking-actions"><button id="tracking-refresh" class="outline" type="button">Actualizar estado</button>
 <a id="tracking-directions" class="outline" href="#recoger" hidden>Ver punto de recogida</a></div></div>
 </section>
-<section id="carrito" class="section checkout storefront"><div><div class="eyebrow">TU PEDIDO</div><h2>Tu carrito</h2><div id="lines"></div></div><form id="order"><h3>Termina tu pedido</h3><label>Modalidad<select id="mode"><option value="pickup">Recoger</option><option value="delivery">Entrega a domicilio</option></select></label><p id="pickup-checkout" class="pickup-inline" hidden><a href="#recoger">Ver punto de recogida</a></p><label>Nombre de prueba<input id="customer" maxlength="80" required autocomplete="off"></label><label id="address-label" hidden>Dirección ficticia<input id="address" maxlength="170" autocomplete="off"></label><div id="totals"></div><button class="btn" id="checkout">Continuar con Stripe</button><p id="web-message" class="message" role="status"></p></form></section>
+<section id="carrito" class="section checkout storefront"><div><div class="eyebrow">TU PEDIDO</div><h2>Tu carrito</h2><div id="lines"></div></div><form id="order"><h3>Termina tu pedido</h3><label>Modalidad<select id="mode"><option value="pickup">Recoger</option><option value="delivery">Entrega a domicilio</option></select></label><p id="pickup-checkout" class="pickup-inline" hidden><a href="#recoger">Ver punto de recogida</a></p><label>Nombre de prueba<input id="customer" maxlength="80" required autocomplete="off"></label><label id="address-label" hidden>Dirección ficticia<input id="address" maxlength="170" autocomplete="off"></label><div id="totals"></div><p id="shop-paused" class="message" role="status" hidden>La cocina pausó nuevos pedidos web. Tu carrito se conserva.</p><button class="btn" id="checkout">Continuar con Stripe</button><p id="web-message" class="message" role="status"></p></form></section>
 <section id="caja" class="section operator" aria-labelledby="ops-title">
 <div class="eyebrow">OPERACIÓN</div><h1 id="ops-title">Caja y pedidos</h1>
 <form id="operator-login" class="ops-login" method="post" action="/api/operators/login"><h2>Acceso de operador</h2><p>Inicia sesión para registrar ventas y consultar pedidos del piloto.</p>
@@ -27,10 +27,16 @@
 <button class="btn" id="sign-in" disabled>Entrar a caja</button></form>
 <p id="auth-message" class="message" role="status">Comprobando la sesión…</p>
 <div id="operator-panel" hidden>
-  <div class="ops-toolbar"><span>Sesión de operador activa</span><button id="sign-out" type="button" class="outline">Cerrar sesión</button></div>
-  <div class="checkout">
-    <div>
-      <form id="cashier"><h2>Venta de mostrador</h2>
+  <div class="ops-toolbar"><span>Sesión de operador activa</span><button id="shop-toggle" type="button" class="outline" hidden>Pausar pedidos web</button><span id="shop-status" role="status"></span><button id="sign-out" type="button" class="outline">Cerrar sesión</button></div>
+  <nav class="ops-nav" aria-label="Vistas de operación">
+    <button type="button" class="outline" id="view-pos" aria-controls="panel-pos" aria-pressed="true">Caja</button>
+    <button type="button" class="outline" id="view-crm" aria-controls="crm" aria-pressed="false">Pedidos</button>
+    <button type="button" class="outline" id="view-kitchen" aria-controls="kitchen" aria-pressed="false">Cocina</button>
+    <button type="button" class="outline" id="view-inventory" aria-controls="inventory" aria-pressed="false">Inventario</button>
+  </nav>
+  <div class="checkout ops-workspace">
+    <div id="panel-pos">
+      <form id="cashier"><h2>Venta de mostrador</h2><p id="cash-today" class="ops-hint" role="status" hidden></p>
       <div class="cash-pick"><label>Producto<select id="pos-item"></select></label><label>Cantidad<input type="number" id="pos-qty" min="1" max="10" value="1" required></label>
       <button id="add-pos" type="button" class="outline">Agregar</button></div>
       <div id="pos-lines" aria-label="Productos de la venta"></div>
@@ -48,7 +54,7 @@
         <div id="ticket" hidden></div>
       </section>
     </div>
-    <section id="crm" class="ops-card" aria-labelledby="crm-title"><div class="eyebrow">CRM BÁSICO</div><h2 id="crm-title">Pedidos recientes</h2>
+    <section id="crm" class="ops-card" aria-labelledby="crm-title" hidden><div class="eyebrow">CRM BÁSICO</div><h2 id="crm-title">Pedidos recientes</h2>
       <div class="crm-filters">
       <label>Buscar por folio o cliente<input id="crm-search" type="search" maxlength="80" autocomplete="off"></label>
       <label>Canal<select id="crm-source"><option value="">Todos</option><option value="pos">Caja</option><option value="web">Web</option><option value="instagram">Instagram</option></select></label>
@@ -57,6 +63,54 @@
       </div>
       <button id="recent" type="button" class="outline">Actualizar pedidos</button><p id="crm-message" class="message" role="status"></p>
       <div id="orders"></div><div id="order-detail" class="order-detail" hidden></div>
+    </section>
+    <section id="kitchen" class="ops-card" aria-labelledby="kitchen-title" hidden>
+      <div class="eyebrow">OPERACIÓN</div><h2 id="kitchen-title">Cola de cocina</h2>
+      <p>Pedidos pagados o de caja. Comprueba los pedidos retenidos antes de iniciar su preparación.</p>
+      <button type="button" class="outline" id="kitchen-refresh">Actualizar cocina</button>
+      <p id="kitchen-message" class="message" role="status"></p><div id="kitchen-list"></div>
+    </section>
+    <section id="inventory" class="ops-card" aria-labelledby="inventory-title" hidden>
+      <div class="eyebrow">EXISTENCIAS DEL PILOTO</div><h2 id="inventory-title">Inventario y recetas</h2>
+      <p>Comprueba las existencias, registra movimientos y define qué insumos consume una pieza.</p>
+      <button type="button" class="outline" id="inventory-refresh">Actualizar inventario</button>
+      <p id="inventory-message" class="message" role="status"></p>
+      <div id="inventory-content" hidden>
+        <section aria-labelledby="stock-title">
+          <h3 id="stock-title">Insumos y existencias</h3><ul id="stock-list" class="inventory-list"></ul>
+        </section>
+        <details class="ops-fold"><summary>Dar de alta un insumo</summary>
+          <form id="ingredient-form">
+            <label>Nombre del insumo<input id="ingredient-name" maxlength="70" required></label>
+            <label>Unidad base<select id="ingredient-unit"><option value="g">Gramos (g)</option><option value="ml">Mililitros (ml)</option><option value="pz">Piezas (pz)</option></select></label>
+            <button id="ingredient-save" class="btn">Guardar insumo</button>
+          </form>
+        </details>
+        <details class="ops-fold"><summary>Registrar entrada o ajuste</summary>
+          <form id="movement-form">
+            <label>Insumo<select id="movement-ingredient" required></select></label>
+            <label>Movimiento<select id="movement-kind"><option value="receipt">Entrada de insumos</option><option value="adjustment">Ajuste de inventario</option></select></label>
+            <label id="movement-quantity-label">Cantidad en unidad base<input id="movement-quantity" type="number" step="1" required aria-describedby="movement-hint"></label>
+            <p id="movement-hint" class="ops-hint">Usa unidades enteras. Ejemplo: 1 kg se registra como 1000 g.</p>
+            <label>Motivo<input id="movement-note" maxlength="140" placeholder="Ej. Compra, merma o corrección"></label>
+            <button id="movement-save" class="btn">Guardar movimiento</button>
+          </form>
+        </details>
+        <details class="ops-fold"><summary>Editar recetas por producto</summary>
+          <form id="recipe-form">
+            <label>Producto<select id="recipe-product" required></select></label>
+            <p id="recipe-availability" class="ops-hint"></p>
+            <div class="recipe-editor">
+              <label>Insumo<select id="recipe-ingredient"></select></label>
+              <label>Cantidad por pieza<input id="recipe-quantity" type="number" step="1" min="1" max="1000000"></label>
+              <button type="button" class="outline" id="recipe-add">Agregar o actualizar</button>
+            </div>
+            <ul id="recipe-lines" class="inventory-list"></ul>
+            <button id="recipe-save" class="btn">Guardar receta</button>
+          </form>
+        </details>
+        <details class="ops-fold"><summary>Historial de movimientos</summary><ul id="movement-list" class="inventory-list"></ul></details>
+      </div>
     </section>
   </div>
 </div>

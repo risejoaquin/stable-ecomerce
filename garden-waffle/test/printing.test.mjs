@@ -79,7 +79,7 @@ async function pilotPage(page,search,read){
  const requests=[],location={search};
  const fetch=async(path,options)=>{
   requests.push(path);const data=await read(path,options);
-  return {ok:true,json:async()=>data};
+  return data?.httpError?{ok:false,status:data.httpError,json:async()=>({error:data.error,code:data.code})}:{ok:true,json:async()=>data};
  };
  await runInNewContext('(async()=>{"use strict";\n'+js+'\n})()',{
   document,window:{addEventListener(){}},fetch,location,URL,URLSearchParams,crypto:{randomUUID}
@@ -157,4 +157,94 @@ test('Caja: envía solo la siguiente etapa y no ofrece cambios para pedidos sin 
  assert.deepEqual(statuses,['preparing','ready_pickup','completed']);
  assert.equal(buttonWith('Completar entrega'),undefined);
  assert.match(detail.text().join(' '),/Completado/);
+});
+
+test('Inventario: captura entrada con idempotencia y edita receta sin modificar existencias',async()=>{
+ const data={ingredients:[{id:'harina',name:'Harina',unit:'g',quantity:0}],products:[{id:'fresa',name:'Fresa y crema',title:'Waffle de Fresa',available:null,recipe:[]}],movements:[]};
+ const moves=[];let savedRecipe;
+ const page=await pilotPage('pos','',(path,options)=>{
+  if(path==='/api/catalog')return {catalog,stripe:true};
+  if(path==='/api/operators/session')return {authenticated:true};
+  if(path==='/api/operators/orders')return {orders:[]};
+  if(path==='/api/operators/inventory')return data;
+  if(path==='/api/operators/inventory/movements'){
+   const body=JSON.parse(options.body);moves.push(body);
+   if(moves.length===1)return {httpError:502,error:'Reintenta.'};
+   data.ingredients[0].quantity=1500;
+   data.movements.push({ingredientId:'harina',delta:1500,kind:'receipt',created:'2026-12-07T08:00:00Z'});
+   return {inventory:data};
+  }
+  if(path==='/api/operators/inventory/recipes/fresa'){
+   savedRecipe=JSON.parse(options.body);data.products[0].recipe=savedRecipe.ingredients;data.products[0].available=15;
+   return {inventory:data};
+  }
+  throw Error('Solicitud inesperada');
+ });
+ const {get}=page;
+ await get('view-inventory').fire('click');await new Promise(setImmediate);
+ assert.equal(get('inventory').hidden,false);assert.equal(get('panel-pos').hidden,true);
+ assert.match(get('stock-list').text().join(' '),/Harina.*0 g/);
+ get('movement-kind').value='adjustment';get('movement-quantity').value='-50';await get('movement-form').fire('submit');
+ assert.equal(moves.length,0);
+ get('movement-kind').value='receipt';get('movement-quantity').value='1500';await get('movement-form').fire('submit');await get('movement-form').fire('submit');
+ assert.equal(moves.length,2);assert.equal(moves[0].requestId,moves[1].requestId);
+ assert.equal(moves[1].quantity,1500);assert.match(get('movement-list').text().join(' '),/Entrada · Harina/);
+ get('recipe-quantity').value='100';await get('recipe-add').fire('click');await get('recipe-form').fire('submit');
+ assert.deepEqual(savedRecipe,{ingredients:[{ingredientId:'harina',quantity:100}]});
+ assert.match(get('recipe-availability').textContent,/15 disponibles/);
+ assert.equal(data.ingredients[0].quantity,1500);
+});
+
+test('Cocina: retiene falta de stock, excluye sin pago y habilita avance después de reintento',async()=>{
+ const folio='0ca84395-2222-4000-8888-0123456789ab',withoutPay='bc123456-2222-4000-8888-0123456789ab';
+ let order={folio,payment:'paid',fulfillmentStatus:'received',fulfillment:'delivery',source:'web',inventoryStatus:'hold',details:{lines:[{name:'Fresa',quantity:2}]},total:23000,created:'2026-12-07T08:00:00Z'};
+ const page=await pilotPage('pos','',(path,options)=>{
+  if(path==='/api/catalog')return {catalog,stripe:true};
+  if(path==='/api/operators/session')return {authenticated:true};
+  if(path==='/api/operators/orders')return {orders:[order,{...order,folio:withoutPay,payment:'unpaid',fulfillmentStatus:'awaiting_payment'}]};
+  if(path==='/api/operators/orders/'+folio+'/inventory/retry'){
+   assert.equal(options.method,'POST');order={...order,inventoryStatus:'deducted'};return {order};
+  }
+  throw Error('Solicitud inesperada');
+ });
+ await page.get('view-kitchen').fire('click');
+ const kitchen=page.get('kitchen-list');
+ assert.doesNotMatch(kitchen.text().join(' '),/BC123456|Marcar en preparación/);
+ assert.match(kitchen.text().join(' '),/Retenido.*2 × Fresa/);
+ await kitchen.find(n=>n.textContent==='Reintentar descuento de inventario').fire('click');
+ assert.match(kitchen.text().join(' '),/Marcar en preparación/);
+ assert.doesNotMatch(kitchen.text().join(' '),/Retenido/);
+});
+
+test('Menú: stock cero deshabilita compra, pero sin receta mantiene venta de piloto',async()=>{
+ const page=await pilotPage('store','',()=>({catalog:[{...catalog[0],available:0},{...catalog[1],available:null}],stripe:true}));
+ const cards=page.get('products').children;
+ assert.match(cards[0].text().join(' '),/Agotado/);
+ assert.equal(cards[0].find(n=>n.textContent==='Agregar al carrito').disabled,true);
+ assert.equal(cards[1].find(n=>n.textContent==='Agregar al carrito').disabled,false);
+});
+
+test('Tienda pausada: conserva el carrito visible pero no permite iniciar checkout',async()=>{
+ const page=await pilotPage('store','',()=>({catalog,stripe:true,ordersOpen:false}));
+ await page.get('products').children[0].find(n=>n.textContent==='Agregar al carrito').fire('click');
+ assert.equal(page.get('shop-paused').hidden,false);
+ assert.equal(page.get('checkout').disabled,true);
+ assert.match(page.get('lines').text().join(' '),/Fresa/);
+});
+
+test('Caja: el operador puede pausar la web y ver el efectivo registrado',async()=>{
+ let open=true;
+ const page=await pilotPage('pos','',(path,options)=>{
+  if(path==='/api/catalog')return {catalog,stripe:true};
+  if(path==='/api/operators/session')return {authenticated:true};
+  if(path==='/api/operators/orders')return {orders:[]};
+  if(path==='/api/operators/cash-summary')return {sales:2,totalCents:19000};
+  if(path==='/api/operators/shop'){if(options?.method==='POST')open=JSON.parse(options.body).ordersOpen;return {ordersOpen:open};}
+  throw Error('Solicitud inesperada');
+ });
+ assert.equal(page.get('shop-toggle').textContent,'Pausar pedidos web');
+ assert.match(page.get('cash-today').textContent,/190\.00.*2 ventas/);
+ await page.get('shop-toggle').fire('click');
+ assert.equal(open,false);
+ assert.equal(page.get('shop-toggle').textContent,'Reanudar pedidos web');
 });

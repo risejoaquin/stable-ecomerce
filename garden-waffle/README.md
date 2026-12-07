@@ -14,7 +14,7 @@ La aplicación abre en el puerto 3000. Caja y reimpresión: abre `/caja`. Para c
 Servicio nuevo, rama `feat/garden-waffle`, carpeta raíz `/garden-waffle`. Un único proceso y una única réplica. Para persistir entre despliegues, crear volumen exclusivo y montarlo en `/app/data`; usar `GW_DB_PATH=/app/data/garden.sqlite`. Healthcheck `/healthz`. No montar ningún volumen ni reutilizar variables de Selfcare. SQLite exclusivo es para el piloto de una sola instancia; migrar a Postgres aislado si se necesitan varias réplicas o transacciones concurrentes más complejas.
 
 ## Alcance de este corte
-Catálogo, carrito, modalidades, Checkout de Stripe test con webhook si se configura, caja con ticket imprimible y lista de pedidos. No habilita pagos vivos ni reproduce todo Figma. El adaptador de Instagram permanece apagado hasta configurar sus variables en el entorno de prueba. Antes de uso comercial, agregar catálogo aprobado, inventario/horario según alcance, cuenta y roles por operador, mecanismos de gestión de datos personales, cobertura de entrega, observabilidad y pruebas de los proveedores reales.
+Catálogo, carrito, modalidades, Checkout de Stripe test con webhook si se configura, caja con ticket imprimible y lista de pedidos. No habilita pagos vivos ni reproduce todo Figma. El adaptador de Instagram permanece apagado hasta configurar sus variables en el entorno de prueba. Antes de uso comercial, agregar catálogo aprobado, horario según alcance, cuenta y roles por operador, mecanismos de gestión de datos personales, cobertura de entrega, observabilidad y pruebas de los proveedores reales.
 
 
 ## Instagram en modo de pruebas
@@ -39,3 +39,11 @@ El ticket imprime solo su contenido en un ancho útil de 42 mm para papel POS-58
 - Catálogo ficticio en centavos: Waffle de Fresa y Crema (9500) y Chicken Waffle Spicy Honey (10500). Domicilio añade 4000; recogida no añade cargos de envío. Los pedidos antiguos conservan sus productos y totales originales.
 - El pedido web avanza desde Recibido a En preparación solo después del pago confirmado por Stripe Test. Después sigue Listo para recoger o En camino, y finalmente Entregado. El seguimiento público no muestra datos privados ni identificadores del proveedor.
 - Los tickets imprimen en 42 mm de ancho de contenido dentro del papel de 58 mm. La calibración no crea un pedido. Una nueva prueba en papel sigue siendo necesaria para verificar el ajuste y distinguir un artefacto del navegador de uno del controlador de Windows.
+
+### Caja, cocina e inventario del piloto
+- En Caja se muestra **Efectivo registrado hoy** en horario de Sonora: número de ventas de mostrador y total neto de cambio, no saldo físico ni corte contable. No incluye Stripe.
+- El operador puede pausar los pedidos **web nuevos**. El carrito sigue consultable, caja no se bloquea y Stripe puede finalizar pedidos ya iniciados. Esto no abre ni cierra la operación real.
+- **Inventario:** registra insumos en gramos (`g`), mililitros (`ml`) o piezas (`pz`), entradas y ajustes con motivo. No se cargan existencias ficticias.
+- **Recetas BOM:** asigna consumo por waffle. Sin receta, el producto de piloto sigue visible y no descuenta stock. Con receta configurada, el stock determina cuántas porciones quedan. Se conserva la receta calculada de cada pedido al iniciar el cobro.
+- Caja en efectivo y Stripe de prueba pagado descuentan una vez. Si otro pedido consume el último stock entre el inicio del cobro y la confirmación, el pedido que ya pagó queda retenido en inventario sin perder el pago; repón insumos y reintenta el descuento desde el pedido. Los reembolsos no reponen ingredientes automáticamente.
+- Cocina muestra pedidos pagados por preparar, para recoger o en reparto; la comanda térmica requiere el diálogo del navegador. La impresión automática y el resultado en papel siguen siendo verificaciones separadas.
