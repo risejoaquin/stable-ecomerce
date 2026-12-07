@@ -222,10 +222,13 @@ test('Cocina: retiene falta de stock, excluye sin pago y habilita avance despué
  });
  await page.get('view-kitchen').fire('click');
  const kitchen=page.get('kitchen-list');
- assert.doesNotMatch(kitchen.text().join(' '),/BC123456|Marcar en preparación/);
+ assert.doesNotMatch(kitchen.text().join(' '),/BC123456|Empezar a preparar/);
  assert.match(kitchen.text().join(' '),/Retenido.*2 × Fresa/);
  await kitchen.find(n=>n.textContent==='Reintentar descuento de inventario').fire('click');
- assert.match(kitchen.text().join(' '),/Marcar en preparación/);
+ assert.match(kitchen.text().join(' '),/Empezar a preparar/);
+ assert.equal(kitchen.find(n=>n.textContent==='Empezar a preparar').className,'btn');
+ assert.equal(kitchen.find(n=>n.textContent==='Imprimir comanda').className,'outline');
+ assert.equal(kitchen.find(n=>n.textContent==='Ver en pedidos').className,'text-action');
  assert.doesNotMatch(kitchen.text().join(' '),/Retenido/);
 });
 
@@ -246,7 +249,7 @@ test('Tienda pausada: conserva el carrito visible pero no permite iniciar checko
 });
 
 test('Caja: el operador puede pausar la web y ver el efectivo registrado',async()=>{
- let open=true;
+ let open=true,mayPause=false,confirmed=0;
  const page=await pilotPage('pos','',(path,options)=>{
   if(path==='/api/catalog')return {catalog,stripe:true};
   if(path==='/api/operators/session')return {authenticated:true};
@@ -254,15 +257,17 @@ test('Caja: el operador puede pausar la web y ver el efectivo registrado',async(
   if(path==='/api/operators/cash-summary')return {sales:2,totalCents:19000};
   if(path==='/api/operators/shop'){if(options?.method==='POST')open=JSON.parse(options.body).ordersOpen;return {ordersOpen:open};}
   throw Error('Solicitud inesperada');
- });
+ },{window:{confirm(note){assert.match(note,/Los pedidos que ya entraron/);confirmed++;return mayPause;}}});
  assert.equal(page.get('shop-toggle').textContent,'Pausar pedidos web');
  assert.match(page.get('cash-today').textContent,/190\.00.*2 ventas/);
  await page.get('shop-toggle').fire('click');
+ assert.equal(open,true);assert.equal(confirmed,1);
+ mayPause=true;await page.get('shop-toggle').fire('click');
  assert.equal(open,false);
  assert.equal(page.get('shop-toggle').textContent,'Reanudar pedidos web');
  assert.match(page.get('shop-status').textContent,/Los anteriores se siguen atendiendo/);
  await page.get('shop-toggle').fire('click');
- assert.equal(open,true);
+ assert.equal(open,true);assert.equal(confirmed,2);
 });
 
 test('Menú de Caja cambia precio y agotado manual y actualiza el selector de venta',async()=>{
@@ -355,6 +360,8 @@ test('Carrito estrecho: controles de 44px y entrega de $40 solo con domicilio',a
  assert.equal(page.get('address-label').hidden,true);
  mode.value='delivery';await order.fire('input');
  assert.deepEqual(amounts(),['$190.00','$40.00','$230.00']);
+ assert.equal(page.get('cart-link-total').textContent,'$230.00');
+ assert.equal(page.get('cart-link-total').hidden,false);
  assert.equal(address.required,true);
  assert.equal(page.get('pickup-checkout').hidden,true);
  mode.value='pickup';await order.fire('input');
@@ -410,6 +417,7 @@ test('Cocina refresca las comandas visibles sin imprimir y se detiene al salir',
  orders=[{folio:'23b033dc-d440-4c7b-bf0e-3fdb532f71c9',source:'web',payment:'paid',fulfillmentStatus:'received',fulfillment:'pickup',refundStatus:'none',details:{lines:[{quantity:1,name:'Fresa y crema'}]}}];
  await next();
  assert.equal(checks,2);assert.equal(prints,0);assert.equal(timers.size,1);
+ assert.match(f.get('kitchen-sync').textContent,/Última actualización: /);
  assert.match(f.get('kitchen-list').text().join(' '),/Fresa y crema/);
  const grid=f.get('kitchen-list').children[0];
  await next();assert.equal(checks,3);assert.equal(f.get('kitchen-list').children[0],grid);
@@ -491,4 +499,20 @@ test('Cocina separa por preparar, listos y retenidos, sin mostrar pedidos pendie
  assert.match(list.children[1].text().join(' '),/Pagado en efectivo.*Listo para recoger/);
  assert.match(list.children[2].text().join(' '),/Retenido\. Faltan ingredientes/);
  assert.doesNotMatch(list.text().join(' '),/no mostrar/);
+});
+
+test('Caja ofrece botones directos, respeta disponibilidad y prepara el cambio sin enviar una venta',async()=>{
+ const page=await pilotPage('pos','',(path)=>path==='/api/catalog'?
+  {catalog:[{...catalog[0],available:2},{...catalog[1],available:0}]}:path==='/api/operators/orders'?{orders:[]}:{authenticated:true});
+ const [first,second]=page.get('pos-quick').children;
+ assert.equal(first.disabled,false);assert.equal(second.disabled,true);
+ assert.equal(first.getAttribute('aria-label'),'Agregar una pieza de Fresa y crema');
+ assert.match(second.text().join(' '),/Agotado/);
+ await first.fire('click');await first.fire('click');await first.fire('click');
+ assert.equal(first,page.get('pos-quick').children[0]);assert.equal(first.disabled,true);
+ assert.match(first.text().join(' '),/2 en esta venta/);
+ page.get('cash').value='200';await page.get('cash').fire('input');
+ assert.match(page.get('pos-total').text().join(' '),/190\.00.*Cambio estimado.*10\.00/);
+ assert.equal(page.get('save-sale').disabled,false);
+ assert.ok(!page.requests.includes('/api/operators/sales'));
 });

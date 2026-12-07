@@ -1,6 +1,6 @@
 <!doctype html><html lang="es-MX"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Garden Waffle · Tienda de prueba</title><meta name="robots" content="noindex, nofollow"><link rel="stylesheet" href="/style.css"><script type="module" src="/app.mjs"></script></head>
 <body data-page="store"><div class="bar">PILOTO · MENÚ ILUSTRATIVO · NO SE ACEPTAN COMPRAS REALES</div>
-<header><nav><a href="#menu">Menú</a></nav><a class="logo" href="/">Garden Waffle<small>EL SABOR CASERO</small></a><a id="cart-link" href="#carrito">Carrito <span id="count">0</span></a></header>
+<header><nav><a href="#menu">Menú</a></nav><a class="logo" href="/">Garden Waffle<small>EL SABOR CASERO</small></a><a id="cart-link" href="#carrito">Carrito <span id="count">0</span><span id="cart-link-total" hidden></span></a></header>
 <main>
 <section class="hero storefront"><div class="hero-copy"><div class="eyebrow">HECHOS PARA EL ANTOJO</div><h1>Un waffle,<br>tu antojo,<br><em>tu momento.</em></h1><p>Explora el menú de prueba, elige tu favorito y revisa el total antes de hacer el pedido.</p><a class="btn" href="#menu">Ver el menú</a></div><div class="art" aria-hidden="true"><div class="plate"><div class="waffle"><i></i><i></i><i></i><i></i></div></div></div></section>
 <section id="menu" class="section storefront"><div class="eyebrow">ELIGE TU FAVORITO</div><h2>Todos los waffles</h2><div id="products" class="cards"></div></section>
@@ -27,7 +27,7 @@
 <button class="btn" id="sign-in" disabled>Entrar a caja</button></form>
 <p id="auth-message" class="message" role="status">Comprobando la sesión…</p>
 <div id="operator-panel" hidden>
-  <div class="ops-toolbar"><span>Sesión de operador activa</span><button id="shop-toggle" type="button" class="outline" hidden>Pausar pedidos web</button><span id="shop-status" role="status"></span><button id="sign-out" type="button" class="outline">Cerrar sesión</button></div>
+  <div class="ops-toolbar"><div class="shop-availability"><span id="shop-status" role="status">Consultando pedidos web…</span><button id="shop-toggle" type="button" class="outline" hidden>Pausar pedidos web</button></div><button id="sign-out" type="button" class="text-action">Cerrar sesión</button></div>
   <nav class="ops-nav" aria-label="Vistas de operación">
     <button type="button" class="outline" id="view-pos" aria-controls="panel-pos" aria-pressed="true">Caja</button>
     <button type="button" class="outline" id="view-crm" aria-controls="crm" aria-pressed="false">Pedidos</button>
@@ -46,11 +46,12 @@
     </section>
     <div id="panel-pos">
       <form id="cashier"><h2>Venta de mostrador</h2><p id="cash-today" class="ops-hint" role="status" hidden></p>
-      <div class="cash-pick"><label>Producto<select id="pos-item"></select></label><label>Cantidad<input type="number" id="pos-qty" min="1" max="10" value="1" required></label>
-      <button id="add-pos" type="button" class="outline">Agregar</button></div>
+      <div id="pos-quick" class="quick-grid" aria-label="Agregar productos a la venta"></div>
+      <details class="pos-manual"><summary>Capturar varias piezas</summary><div class="cash-pick"><label>Producto<select id="pos-item"></select></label><label>Cantidad<input type="number" id="pos-qty" min="1" max="10" value="1" required></label>
+      <button id="add-pos" type="button" class="outline">Agregar</button></div></details>
       <div id="pos-lines" aria-label="Productos de la venta"></div>
       <div id="pos-total"></div>
-      <label>Efectivo recibido (MXN)<input type="number" id="cash" step=".01" min="0" max="100000" required></label>
+      <label>Efectivo recibido (MXN)<input type="number" inputmode="decimal" id="cash" step=".01" min="0" max="100000" required></label>
       <button class="btn" id="save-sale" disabled>Registrar venta de prueba</button><p id="pos-message" class="message" role="status"></p></form>
       <section class="operator-print ops-card" aria-labelledby="print-title">
         <h3 id="print-title">Comandera térmica</h3>
@@ -111,6 +112,7 @@
       <p>Pedidos pagados o de caja. Comprueba los pedidos retenidos antes de iniciar su preparación.</p>
       <button type="button" class="outline" id="kitchen-refresh">Actualizar cocina</button>
       <p class="ops-hint">Aquí solo aparecen pedidos pagados que aún requieren atención. Los pendientes de pago se consultan en Pedidos. La lista se actualiza al dejar Cocina abierta; para sacar papel, pulsa Imprimir comanda.</p>
+      <p class="ops-hint kitchen-sync" id="kitchen-sync">Sin actualización confirmada.</p>
       <p id="kitchen-message" class="message" role="status"></p><div id="kitchen-list"></div>
     </section>
     <section id="inventory" class="ops-card" aria-labelledby="inventory-title" hidden>
@@ -158,4 +160,4 @@
   </div>
 </div>
 </section>
-</main><footer><strong>Garden Waffle</strong><p>Piloto académico · ITSON Guaymas</p></footer><dialog id="product-detail" aria-labelledby="detail-title"><button class="outline" id="close-detail" type="button">Cerrar</button><div id="detail"></div></dialog><div id="print-receipt" hidden></div></body></html>
+</main><footer><strong>Garden Waffle</strong><p>Piloto académico · ITSON Guaymas</p></footer><div id="print-receipt" hidden></div></body></html>
