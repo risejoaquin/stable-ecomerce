@@ -181,11 +181,11 @@ function printThermal(rows,status=$('print-status')){
  status.textContent='Selecciona la POS-58 en el diálogo. La caja no confirma si el papel salió.';
  try{window.print();}catch{receipt.replaceChildren();receipt.hidden=true;status.textContent='No se abrió el diálogo de impresión. Puedes reintentar sin registrar otra venta.';}
 }
-function showTicket(order,{reprint=false}={}){
+function showTicket(order,{reprint=false,onPrint=null}={}){
  const t=$('ticket');
  const rows=[el('h3','Garden Waffle'),el('p',reprint?'TICKET · COPIA':'TICKET · SIN VALIDEZ FISCAL'),el('p','Folio: '+order.folio.slice(0,8).toUpperCase()),el('p',new Date(order.created).toLocaleString('es-MX',{timeZone:'America/Hermosillo'})),...order.details.lines.map(l=>row(l.name+' × '+l.quantity,money(l.unit*l.quantity))),row('Total',money(order.total)),row('Efectivo',money(order.details.cash)),row('Cambio',money(order.details.change))];
  const actions=el('div','','ticket-actions');
- actions.append(button(reprint?'Reimprimir copia':'Imprimir ticket',()=>printThermal(rows)),button('Copiar ticket',async()=>{
+ actions.append(button(reprint?'Reimprimir copia':'Imprimir ticket',()=>onPrint?onPrint(rows):printThermal(rows)),button('Copiar ticket',async()=>{
   const status=$('print-status'),text=['Garden Waffle','TICKET · SIN VALIDEZ FISCAL','Folio completo: '+order.folio,new Date(order.created).toLocaleString('es-MX',{timeZone:'America/Hermosillo'}),
     ...order.details.lines.map(l=>l.name+' × '+l.quantity+' · '+money(l.unit*l.quantity)),
     'Total: '+money(order.total),'Efectivo: '+money(order.details.cash),'Cambio: '+money(order.details.change)].join('\n');
@@ -284,6 +284,8 @@ async function startOperators() {
  const views={pos:'panel-pos',crm:'crm',kitchen:'kitchen',menu:'operator-menu',inventory:'inventory','cash-register':'cash-register'};
  const actions={preparing:'Marcar en preparación',ready_pickup:'Marcar listo para recoger',out_for_delivery:'Marcar en reparto',completed:'Completar entrega'};
  const stockLabels={untracked:'Sin receta',deducted:'Descontado',hold:'Retenido por stock'};
+ const printerConnection=$('printer-connection'),receiptQueue=$('receipt-queue-status');
+ let receiptOrder=null,printPoll=null,connectionLoaded=false;
  let kitchenTick=null,currentView='pos',inventory=null,inventoryBusy=false,inventoryTicket=0,recipeDraft=new Map(),recipeProduct='',movementIntent=null;
  let posRetry=null,orders=[],selected=null,loading=false,active=false,savePending=false,version=0,orderRevision=0;
  const ol=$('order-detail');
@@ -472,6 +474,7 @@ async function startOperators() {
   login.hidden=next;panel.hidden=!next;authMessage.textContent=message;authMessage.hidden=!message;
   if(!next){
    resetRegister();
+   stopPrintPolling();receiptOrder=null;connectionLoaded=false;printerConnection.textContent='Consultando la impresión automática…';receiptQueue.hidden=true;
    menuList.replaceChildren();menuMessage.textContent='';
    shopState=null;shopToggle.hidden=true;shopStatus.removeAttribute('data-state');shopStatus.textContent='Consultando pedidos web…';$('kitchen-sync').textContent='Sin actualización confirmada.';if(cashToday){cashToday.hidden=true;cashToday.textContent='';}
    inventory=null;inventoryTicket++;inventoryBusy=false;inventoryControls(false);recipeDraft.clear();recipeProduct='';movementIntent=null;$('inventory-content').hidden=true;
@@ -496,6 +499,8 @@ async function startOperators() {
   if(active&&view==='inventory'&&!inventory)void refreshInventory();
   if(view!=='kitchen')stopKitchenTick();
   if(view==='kitchen')scheduleKitchen();
+  if(view!=='pos')stopPrintPolling();
+  if(view==='pos'&&active)void checkPrinter();
  }
  function kitchenHasKeyboardFocus(){const focus=document.activeElement;return !!(focus?.matches?.(':focus-visible')&&$('kitchen-list').contains(focus));}
  function stopKitchenTick(){
@@ -511,7 +516,8 @@ async function startOperators() {
   kitchenTick=window.setTimeout(()=>{kitchenTick=null;return readKitchenInBackground();},15000);
  }
  document.addEventListener?.('visibilitychange',()=>{
-  if(document.hidden)stopKitchenTick();
+  if(document.hidden){stopKitchenTick();stopPrintPolling();}
+  else if(active&&currentView==='pos')void checkPrinter();
   else if(canReadKitchen())void readKitchenInBackground();
  });
  function operatorMessage(){return currentView==='kitchen'?kitchenMessage:crmMessage;}
@@ -522,20 +528,58 @@ async function startOperators() {
  }
  function isInventoryHold(order){return order.inventoryStatus==='hold'&&!['full','pending'].includes(order.refundStatus);}
  function comandaRows(order){return [el('h3','Garden Waffle'),el('p','COMANDA SIMULADA · NO PREPARAR'),el('p','Folio: '+short(order.folio)),el('p',order.fulfillment==='delivery'?'ENTREGA A DOMICILIO':'RECOGER'),...(order.details?.lines??[]).map(l=>row(l.name,'× '+l.quantity))];}
- const kitchenPrintLabels={queued:'Comanda pendiente de enviar',sending:'Enviando a la impresora',spooled:'Enviada a Windows. Verifica el papel.',review:'Revisa la impresora antes de reimprimir',manual:'Impresión manual seleccionada'};
- async function printKitchenManual(order,message){
-  if(order.printStatus==='sending'){message.textContent='La comanda se está enviando. Espera a ver el resultado.';return;}
-  if(order.source==='web'){
+ const kitchenPrintLabels={queued:'Ticket pendiente de enviar',sending:'Enviando a la impresora',spooled:'Enviado a Windows. Verifica el papel.',review:'Revisa la impresora antes de reimprimir',manual:'Impresión manual seleccionada'};
+ function showPrintConnection(state){
+  const messages={disabled:'Impresión automática desactivada. El botón Imprimir sigue disponible.',offline:'Conector de Windows sin conexión. Puedes imprimir manualmente.',connected:'Conector de Windows conectado.'};
+  if(messages[state]){printerConnection.textContent=messages[state];connectionLoaded=true;}
+ }
+ function showReceiptQueue(state){
+  receiptQueue.textContent=kitchenPrintLabels[state]??'';
+  receiptQueue.hidden=!receiptQueue.textContent;
+ }
+ function stopPrintPolling(){
+  if(printPoll!==null){window.clearTimeout(printPoll);printPoll=null;}
+ }
+ async function checkPrinter(){
+  if(!active||currentView!=='pos'||document.hidden)return;
+  const epoch=version,folio=receiptOrder?.folio;
+  try{
+   const data=await api('/api/operators/printing'+(folio?'?folio='+encodeURIComponent(folio):''));
+   if(epoch!==version||folio!==receiptOrder?.folio||currentView!=='pos')return;
+   showPrintConnection(data.connection);
+   if(receiptOrder&&Object.hasOwn(data,'state')){receiptOrder.printStatus=data.state;showReceiptQueue(data.state);}
+   if(['connected','offline'].includes(data.connection)&&window.setTimeout&&printPoll===null&&!document.hidden){
+    printPoll=window.setTimeout(()=>{printPoll=null;return checkPrinter();},5000);
+   }
+  }catch(error){
+   if(epoch!==version)return;
+   if(error.status===401){handle(error,$('print-status'),epoch);return;}
+   if(!connectionLoaded)printerConnection.textContent='No se pudo consultar el conector de Windows.';
+   if(window.setTimeout&&printPoll===null&&currentView==='pos'&&!document.hidden){
+    printPoll=window.setTimeout(()=>{printPoll=null;return checkPrinter();},12000);
+   }
+  }
+ }
+ function viewPosReceipt(order,reprint=false){
+  receiptOrder=order;
+  showPrintConnection(order.printerConnection);
+  showReceiptQueue(order.printStatus);
+  showTicket(order,{reprint,onPrint:rows=>printOrderManual(order,rows,$('print-status'))});
+  void checkPrinter();
+ }
+ async function printOrderManual(order,rows,message){
+  if(order.source==='web'||order.source==='pos'&&order.printStatus){
    const epoch=version;
    let result;
    try{result=await api('/api/operators/orders/'+encodeURIComponent(order.folio)+'/print-manual',{body:{}});}
    catch(error){handle(error,message,epoch);return;}
    if(epoch!==version)return;
    const previous=result.printStatus??order.printStatus;
-   if(['spooled','review','manual'].includes(previous)&&!window.confirm('Revisa si la comanda ya salió. ¿Quieres imprimir una copia?'))return;
+   if(['spooled','review','manual'].includes(previous)&&!window.confirm('Revisa si el ticket ya salió. ¿Quieres imprimir una copia?'))return;
   }
-  printThermal(comandaRows(order),message);
+  printThermal(rows,message);
  }
+ function printKitchenManual(order,message){return printOrderManual(order,comandaRows(order),message);}
  function renderKitchen(){
   const list=$('kitchen-list');list.replaceChildren();
   const groups=new Map([
@@ -658,7 +702,7 @@ async function startOperators() {
   for(const l of (details.lines??[]))ol.append(row(l.name+' × '+l.quantity,money(l.unit*l.quantity)));
   if(details.delivery)ol.append(row('Envío',money(details.delivery)));
   ol.append(row('Total',money(order.total)));
-  if(order.source==='pos')ol.append(button('Ver ticket de esta venta',()=>{switchView('pos');showTicket(order,{reprint:true});$('ticket').tabIndex=-1;$('ticket').focus();}));
+  if(order.source==='pos')ol.append(button('Ver ticket de esta venta',()=>{switchView('pos');viewPosReceipt(order,true);$('ticket').tabIndex=-1;$('ticket').focus();}));
   else if(nextStage(order)&&details.lines?.length)ol.append(button('Imprimir comanda de cocina',()=>printKitchenManual(order,crmMessage)));
   if(order.source==='web'&&Number.isSafeInteger(order.refundedCents)) {
    ol.append(row('Monto reembolsado',money(order.refundedCents)));
@@ -878,6 +922,7 @@ async function startOperators() {
     return;
    }
    orders=data.orders;renderOrders();
+   if(!connectionLoaded&&currentView==='pos')void checkPrinter();
    crmMessage.textContent=orders.length?'Pedidos cargados: '+orders.length+'.':'Aún no hay pedidos.';
    kitchenMessage.textContent='Cola actualizada.';kitchenMessage.setAttribute('data-sync-error','false');
   }catch(error){
@@ -921,7 +966,7 @@ async function startOperators() {
   try {
    const order=await api('/api/operators/sales',{body:posRetry});
    if(epoch!==version)return;
-   posRetry=null;posCart.clear();cash.value='';posMessage.textContent='Venta guardada · '+short(order.folio)+'.';showTicket(order);void refresh();
+   posRetry=null;posCart.clear();cash.value='';posMessage.textContent='Venta guardada · '+short(order.folio)+'.';viewPosReceipt(order);void refresh();
    if(inventory)void refreshInventory();
    else if(products.some(p=>Number.isSafeInteger(p.available))){try{const snapshot=await api('/api/catalog');if(epoch===version){products=snapshot.catalog;paintCatalog();}}catch{}}
   }catch(error){

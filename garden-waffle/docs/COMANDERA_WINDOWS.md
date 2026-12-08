@@ -1,6 +1,6 @@
 # Comandera automática en Windows
 
-Este corte envía una comanda de cocina al cobrar un pedido **web**. La venta de mostrador conserva su ticket manual. Stripe sigue en modo de pruebas; por eso la comanda del conector dice «COMANDA SIMULADA / NO PREPARAR». No se cambia el controlador de Windows ni se usa la impresora predeterminada.
+El conector envía dos tipos de papel: un **ticket de mostrador** al registrar la venta, y una **comanda de cocina** al cobrar un pedido web. Los dos tienen respaldo manual. Stripe sigue en modo de pruebas; por eso la comanda web dice «COMANDA SIMULADA / NO PREPARAR». No se cambia el controlador de Windows ni se usa la impresora predeterminada.
 
 ## Preparación y prueba física
 
@@ -22,7 +22,8 @@ Este corte envía una comanda de cocina al cobrar un pedido **web**. La venta de
    ```
 
 3. En Windows, inicia el conector sin `-Calibration` y escribe el mismo secreto cuando te lo pida. Solo se mantiene en memoria durante la sesión. Deja abierta esa consola. No necesita abrir Caja ni recibir tráfico entrante. `Ctrl+C` detiene el conector; la opción manual sigue en Caja.
-4. Desde la tienda, crea un pedido ficticio y confirma la tarjeta de prueba de Stripe. Sin pulsar Imprimir, verifica que salga **una** comanda, que el folio coincida y que tenga modalidad, productos y cantidades. En Caja → Cocina confirma «Enviada a Windows». Eso significa que Windows aceptó el trabajo, no que confirmó papel físicamente.
-5. Con el conector apagado, paga otro pedido ficticio. En Cocina elige la impresión manual; al reconectar, ese folio no debe volver a salir. Si ya se estaba enviando o se perdió su confirmación, revisa Windows y el papel antes de reimprimir. Para desactivar la función y dejar de crear nuevos trabajos, retira la variable de impresión del servicio y vuelve a desplegar. No hace falta cambiar el controlador.
+4. En Caja comprueba que diga **Conector de Windows conectado**. Registra una venta ficticia en el entorno de pruebas: dos Fresa y crema y dos Chicken Waffle Spicy Honey según el menú actual ($400), con $500 de efectivo. Sin tocar Imprimir, confirma un solo ticket, cambio de $100 y folio correcto. No hace falta volver a registrar una venta que ya quedó guardada.
+5. Desde la tienda, crea un pedido ficticio y confirma la tarjeta de prueba de Stripe. Sin pulsar Imprimir, verifica que salga **una** comanda, que el folio coincida y que tenga modalidad, productos y cantidades. En Caja → Cocina confirma «Enviada a Windows». Eso significa que Windows aceptó el trabajo, no que confirmó papel físicamente.
+6. Con el conector apagado, paga otro pedido ficticio. En Cocina elige la impresión manual; al reconectar, ese folio no debe volver a salir. Si ya se estaba enviando o se perdió su confirmación, revisa Windows y el papel antes de reimprimir. Para desactivar la función y dejar de crear nuevos trabajos, retira la variable de impresión del servicio y vuelve a desplegar. No hace falta cambiar el controlador.
 
-El servidor registra solo pagos confirmados nuevos, no carga pedidos históricos. Los trabajos esperando más de 30 minutos y los envíos sin respuesta después de dos minutos pasan a revisión; no se reimprimen solos. La llave del conector solo da acceso a la comanda, sin domicilio, nombre, credenciales ni datos de pago. No la compartas con clientes.
+El servidor encola solo ventas de mostrador nuevas y pedidos web con pago confirmado nuevo, no carga ventas históricas. Los trabajos esperando más de 30 minutos y los envíos sin respuesta después de dos minutos pasan a revisión; no se reimprimen solos. La llave del conector solo da acceso a la comanda, sin domicilio, nombre, credenciales ni datos de tarjeta; el ticket de mostrador sí lleva total, efectivo y cambio. No la compartas con clientes.

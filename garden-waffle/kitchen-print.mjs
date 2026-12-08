@@ -38,7 +38,7 @@ export function makeKitchenPrint(db){
   claim(now,eligible){
    db.prepare(`UPDATE gw_kitchen_print_jobs SET state='review'
     WHERE (state='sending' AND deadline<=?) OR (state='queued' AND created<=?)`).run(now,now-freshMs);
-   const next=db.prepare(`SELECT j.order_id,o.folio,o.fulfillment,o.payload
+   const next=db.prepare(`SELECT j.order_id,o.folio,o.fulfillment,o.source,o.total_minor,o.payload
     FROM gw_kitchen_print_jobs j JOIN gw_orders o ON o.request_id=j.order_id
     WHERE j.state='queued' ORDER BY j.created,j.rowid LIMIT 50`).all();
    for(const row of next){
@@ -46,11 +46,18 @@ export function makeKitchenPrint(db){
     if(!eligible(row.order_id)){mark.run('review',row.order_id);continue;}
     const data=JSON.parse(row.payload);
     db.prepare("UPDATE gw_kitchen_print_jobs SET state='sending',lease=?,deadline=? WHERE order_id=?").run(lease,now+leaseMs,row.order_id);
-    return {folio:row.folio,lease,lines:[
-     'Garden Waffles','COMANDA SIMULADA','NO PREPARAR','Folio: '+row.folio.slice(0,8).toUpperCase(),
+    const folio='Folio: '+row.folio.slice(0,8).toUpperCase();
+    const money=cents=>'$'+(cents/100).toFixed(2);
+    const lines=row.source==='pos'?[
+     'Garden Waffles','TICKET DE MOSTRADOR','SIN VALIDEZ FISCAL',folio,
+     ...data.lines.flatMap(l=>[l.quantity+' x '+display(l.name),money(l.unit*l.quantity)]),
+     'Total: '+money(row.total_minor),'Efectivo: '+money(data.cash),'Cambio: '+money(data.change)
+    ]:[
+     'Garden Waffles','COMANDA SIMULADA','NO PREPARAR',folio,
      row.fulfillment==='delivery'?'ENTREGA A DOMICILIO':'RECOGER',
      ...data.lines.map(l=>l.quantity+' x '+display(l.name))
-    ]};
+    ];
+    return {folio:row.folio,lease,lines};
    }
    return null;
   },

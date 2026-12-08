@@ -45,13 +45,16 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
  const auth=makeOperatorAuth({operatorKey,site});
  const attempts=new Map();
  const printOn=/^[a-f\d]{64}$/i.test(printToken);
+ let printSeen=null;
+ const printHealth=()=>!printOn?'disabled':printSeen!==null&&printNow()-printSeen<20000?'connected':'offline';
  const checkOps=req=>auth.check(req);
  const refunds=makeStripeRefunds({db,stripeKey,fetcher});
  const stockStatus=o=>{const status=db.inventory.state(o.request_id);return status==='open'?'untracked':status;};
  const printable=id=>{
   const o=db.get(id);
-  return !!o&&o.source==='web'&&o.payment==='paid'&&operationalStatus(o)==='received'
-   &&stockStatus(o)!=='hold'&&!['full','pending'].includes(refunds.summary(o).refundStatus);
+  if(!o||stockStatus(o)==='hold')return false;
+  return o.source==='pos'&&o.payment==='cash'||o.source==='web'&&o.payment==='paid'&&operationalStatus(o)==='received'
+   &&!['full','pending'].includes(refunds.summary(o).refundStatus);
  };
  const printIfReady=id=>{if(printOn&&printable(id))db.print.enqueue(id,printNow());};
  const staffOrder=o=>({...publicOrder(o),inventoryStatus:stockStatus(o),fulfillmentUpdatedAt:o.fulfillment_changed??null,printStatus:db.print.state(o.request_id,printNow()),details:o.details,...refunds.summary(o)});
@@ -128,12 +131,22 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
    if(m==='POST'&&['/api/print/claim','/api/print/finish'].includes(p)){
     if(!printOn)throw err(503,'Impresión automática no habilitada.');
     if(!same(req.headers.authorization,'Bearer '+printToken))throw err(401,'Acceso de impresora no autorizado.');
-    if(p.endsWith('/claim'))return respond(200,{job:db.zTransaction(()=>db.print.claim(printNow(),printable))});
+    if(p.endsWith('/claim')){
+     const now=printNow(),job=db.zTransaction(()=>db.print.claim(now,printable));
+     printSeen=now;return respond(200,{job});
+    }
     if(!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type']??''))throw err(415,'Se espera JSON.');
     const {body}=await jsonBody(req,512);
     if(typeof body?.folio!=='string'||typeof body?.lease!=='string'||!['spooled','review'].includes(body?.result))throw err(400,'Confirmación inválida.');
     if(!db.zTransaction(()=>db.print.finish(body.folio,body.lease,body.result,printNow())))throw err(409,'Este envío ya no está activo.');
     return respond(200,{ok:true});
+   }
+   if(m==='GET'&&p==='/api/operators/printing'){
+    checkOps(req);
+    const folio=new URL(req.url,'http://localhost').searchParams.get('folio');
+    if(folio!==null&&!/^[a-f\d-]{36}$/i.test(folio))throw err(400,'Folio inválido.');
+    const order=folio&&db.folio(folio);
+    return respond(200,{connection:printHealth(),state:order?db.print.state(order.request_id,printNow()):null});
    }
    const manualPrint=p.match(/^\/api\/operators\/orders\/([a-f\d-]{36})\/print-manual$/i);
    if(m==='POST'&&manualPrint){
@@ -314,10 +327,10 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
      if(!pos&&!db.ordersOpen())throw err(409,'La cocina pausó los nuevos pedidos web. Conserva tu carrito.',{code:'store_closed'});
      const order=db.put({request_id:body.requestId,folio:randomUUID(),fingerprint,source,payment:pos?'cash':'unpaid',created:new Date().toISOString(),fulfillment:mode,total_minor:q.total,details});
      db.inventory.capture(order.request_id,order.details.lines);
-     if(pos){db.inventory.settle(order);db.cashRegister.capture(order.request_id);}
+     if(pos){db.inventory.settle(order);db.cashRegister.capture(order.request_id);printIfReady(order.request_id);}
      return order;
     });
-    return respond(200,pos?staffOrder(o):{...publicOrder(o),url:await checkout(o)});
+    return respond(200,pos?{...staffOrder(o),printerConnection:printHealth()}:{...publicOrder(o),url:await checkout(o)});
    }
    if(m==='GET'&&urls[p]){const [f,mime]=urls[p];const buf=await readFile(new URL('./public/'+f,import.meta.url));res.writeHead(200,{'Content-Type':mime,'Cache-Control':f==='index.html'?'no-store':'no-cache'});res.end(p==='/caja'?buf.toString('utf8').replace('data-page="store"','data-page="pos"'):buf);return;}
    return respond(404,{error:'Ruta no encontrada.'});

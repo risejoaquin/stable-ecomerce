@@ -39,13 +39,15 @@ async function harness(t,enabled=true){
   const value=createHmac('sha256',secret).update(time+'.'+JSON.stringify(event)).digest('hex');
   assert.equal((await post('/webhooks/stripe',event,{'stripe-signature':`t=${time},v1=${value}`})).status,200);
  }
- return {db,claim,finish,manual,orders,checkout,pay,post,auth,ops,advance:ms=>now+=ms};
+ const printing=(folio,headers=ops)=>fetch(base+'/api/operators/printing'+(folio?'?folio='+folio:''),{headers});
+ return {db,claim,finish,manual,orders,checkout,pay,post,auth,ops,printing,advance:ms=>now+=ms};
 }
 test('cola apagada por defecto y separada de sesión operador',async t=>{
  const h=await harness(t,false);
  const o=await h.checkout();
  await h.pay(o);
  assert.equal(h.db.print.state(o.id,100),null);
+ assert.deepEqual(await (await h.printing()).json(),{connection:'disabled',state:null});
  assert.equal((await h.post('/api/print/claim',{},h.auth)).status,503);
 });
 test('pago firmado genera una comanda privada, solo una vez aun con dos conectores',async t=>{
@@ -82,14 +84,47 @@ test('si vence el envío no se reimprime; manual reserva el folio antes del diá
  assert.equal((await (await h.manual(p)).json()).printStatus,'queued');
  assert.equal(await h.claim(),null);
 });
-test('cola vieja, pedidos que ya avanzaron y ventas de caja no se envían automáticamente',async t=>{
+test('cola vieja y pedidos web que ya avanzaron no se envían automáticamente',async t=>{
  const h=await harness(t);
  const o=await h.checkout();await h.pay(o);
  h.db.fulfillmentStage(o.id,'preparing',new Date().toISOString());
  assert.equal(await h.claim(),null);
  const p=await h.checkout();await h.pay(p);
  h.advance(31*60_000);assert.equal(await h.claim(),null);
- const sale=await h.post('/api/operators/sales',{requestId:randomUUID(),items:[{id:'fresa',quantity:1}],cash:20000},h.ops);
- assert.equal(sale.status,200);assert.equal((await sale.json()).printStatus,null);
+});
+test('mostrador: una venta de $400 con $500 imprime un solo ticket fiscalmente no válido',async t=>{
+ const h=await harness(t);
+ const sale={requestId:randomUUID(),items:[{id:'fresa',quantity:2},{id:'pollo_picante',quantity:2}],cash:50000};
+ assert.equal((await h.printing(null,{})).status,401);
+ assert.deepEqual(await (await h.printing()).json(),{connection:'offline',state:null});
+ const r=await h.post('/api/operators/sales',sale,h.ops);
+ assert.equal(r.status,200);const o=await r.json();
+ assert.equal(o.total,40000);assert.equal(o.details.change,10000);
+ assert.equal(o.printStatus,'queued');assert.equal(o.printerConnection,'offline');
+ assert.equal((await (await h.post('/api/operators/sales',sale,h.ops)).json()).folio,o.folio);
+ const [j,k]=await Promise.all([h.claim(),h.claim()]);
+ assert.equal([j,k].filter(Boolean).length,1);
+ const job=j??k;
+ assert.equal(job.folio,o.folio);
+ assert.ok(job.lines.includes('TICKET DE MOSTRADOR'));
+ assert.ok(job.lines.includes('SIN VALIDEZ FISCAL'));
+ assert.ok(job.lines.includes('Total: $400.00'));
+ assert.ok(job.lines.includes('Efectivo: $500.00'));
+ assert.ok(job.lines.includes('Cambio: $100.00'));
+ assert.ok(job.lines.includes('2 x Chicken Waffle Spicy Honey'));
+ assert.deepEqual(await (await h.printing(o.folio)).json(),{connection:'connected',state:'sending'});
+ assert.equal((await h.manual(o)).status,409);
+ assert.equal((await h.finish(job,'spooled')).status,200);
+ assert.deepEqual(await (await h.printing(o.folio)).json(),{connection:'connected',state:'spooled'});
+ h.advance(21000);
+ assert.deepEqual(await (await h.printing(o.folio)).json(),{connection:'offline',state:'spooled'});
  assert.equal(await h.claim(),null);
+});
+test('respaldo manual de mostrador retira el ticket pendiente aun con un conector desconectado',async t=>{
+ const h=await harness(t);
+ const sale={requestId:randomUUID(),items:[{id:'fresa',quantity:1}],cash:10000};
+ const o=await (await h.post('/api/operators/sales',sale,h.ops)).json();
+ assert.equal((await (await h.manual(o)).json()).printStatus,'queued');
+ assert.equal(await h.claim(),null);
+ assert.deepEqual(await (await h.printing(o.folio)).json(),{connection:'connected',state:'manual'});
 });

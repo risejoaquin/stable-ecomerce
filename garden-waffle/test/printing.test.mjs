@@ -541,3 +541,47 @@ test('Tienda y Caja usan textos de la operación sin ocultar que no hay cobros r
  assert.match(html,/Los cobros reales aún no están habilitados/);
  assert.match(html,/Calibrar POS-58/);
 });
+
+test('Caja distingue conector y estado del ticket y no abre el diálogo al guardar una venta',async()=>{
+ const [html,js]=await Promise.all(['index.html','app.mjs'].map(name=>readFile(new URL('../public/'+name,import.meta.url),'utf8')));
+ const tree=new Map([...html.matchAll(/<(\w+)[^<>]*?\bid="([^"]+)"/g)].map(([,tag,id])=>[id,new Element(tag)]));
+ const get=id=>tree.get(id);
+ const document={body:{dataset:{page:'pos'}},getElementById:get,createElement:tag=>new Element(tag)};
+ const folio='0ca84395-2222-4000-8888-0123456789ab',orders=[];
+ const turn=()=>new Promise(setImmediate);
+ let connection='offline',state=null,prints=0,saveHits=0,manualHits=0;
+ const fetch=async (path,options)=>{
+  let data={authenticated:true};
+  if(path==='/api/catalog')data={catalog,stripe:false};
+  if(path==='/api/operators/orders')data={orders};
+  if(path.startsWith('/api/operators/printing'))data={connection,state};
+  if(path==='/api/operators/sales'){
+   ++saveHits;state='queued';
+   data={folio,source:'pos',payment:'cash',fulfillment:'pickup',created:'2026-12-07T08:00:00Z',total:9500,printStatus:state,printerConnection:connection,details:{lines:[{name:'Fresa y crema',quantity:1,unit:9500}],cash:10000,change:500}};
+   orders.push(data);
+  }
+  if(path==='/api/operators/orders/'+folio+'/print-manual'){
+   ++manualHits;data={ok:true,printStatus:'spooled'};
+  }
+  return {ok:true,json:async()=>data};
+ };
+ let timers=new Map(), n=0;
+ const window={addEventListener(){},print(){prints++;},confirm(){return false;},
+  setTimeout(fn,ms){timers.set(++n,{fn,ms});return n;},clearTimeout(id){timers.delete(id);}};
+ await runInNewContext('(async()=>{"use strict";\n'+js+'\n})()',{
+  document,window,fetch,location:{search:''},URLSearchParams,crypto:{randomUUID}
+ });
+ await turn();
+ assert.match(get('printer-connection').textContent,/sin conexión/);
+ get('pos-item').value='fresa';get('pos-qty').value='1';await get('add-pos').fire('click');
+ get('cash').value='100';await get('cash').fire('input');await get('cashier').fire('submit');await turn();
+ assert.match(get('receipt-queue-status').textContent,/pendiente/);
+ assert.equal(saveHits,1);assert.equal(prints,0);
+ connection='connected';state='spooled';
+ const [id,timer]=[...timers].find(([,x])=>x.ms===5000);
+ timers.delete(id);await timer.fn();await turn();
+ assert.match(get('printer-connection').textContent,/Windows conectado/);
+ assert.match(get('receipt-queue-status').textContent,/Enviado a Windows/);
+ await get('ticket').find(n=>n.textContent==='Imprimir ticket').fire('click');
+ assert.equal(manualHits,1);assert.equal(prints,0);
+});
