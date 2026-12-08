@@ -36,3 +36,12 @@ node scripts/check-pilot.mjs https://TU-DOMINIO-DE-PRUEBA
 ```
 
 Solo hace consultas de lectura: confirma salud, presencia de Caja, catálogo y que datos del operador no se sirvan sin sesión; coteja los bytes de JavaScript y CSS. En el resultado, `stripeTestReady`, `pickupConfigured` y `mapConfigured` describen la configuración, sin certificar pagos, operación o impresión. Si los archivos no coinciden, revisa qué commit está activo en Railway; no fuerces la publicación ni retoques el volumen para corregirlo.
+
+## Regresión de impresión y operación web
+
+- Un pedido de Stripe sin pago confirmado no puede encolar ni reservar impresión manual.
+- Domicilio por Stripe Sandbox: una Fresa y crema ($95), más $40 de envío, debe generar una comanda física con el mismo folio al aprobarse el pago. La prueba automatizada usa Stripe y conector simulados; falta observar el papel en sitio.
+- Caja → Menú: crear, editar, agotar u ocultar un waffle o extra. Los extras son por pedido, requieren al menos un waffle y pueden tener su propia receta. Los cambios no alteran los folios históricos.
+- Caja → Inventario: el mínimo de insumo se configura en unidades base; al alcanzar ese valor aparece el aviso y al reponer se quita. El mínimo no cambia las porciones disponibles.
+- El efectivo web está apagado salvo configuración explícita `GW_WEB_CASH=1`. En una instancia QA aislada, el pedido se sigue por folio, cocina ve cuánto cobrar, y Caja debe registrar el importe completo al entregar antes de marcarlo completado. No toca Stripe. No habilitar en la tienda sin acordar cómo manejar pedidos de efectivo no recogidos o rechazados. El total diario de mostrador solo refleja ventas de Caja.
+- La revisión en iPhone, un DM desde la cuenta profesional vinculada y la verificación de la ficha del negocio son pruebas externas. La integración de Instagram sigue limitada al remitente de prueba configurado.

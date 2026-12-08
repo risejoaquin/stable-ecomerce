@@ -20,7 +20,7 @@ export function validZernio(raw,signature,secret){
  if(typeof secret!=='string'||secret.length<20||typeof signature!=='string'||!/^[a-f0-9]{64}$/i.test(signature))return false;
  return timingSafeEqual(Buffer.from(signature,'hex'),createHmac('sha256',secret).update(raw).digest());
 }
-export function parseInstagram(text){
+export function parseInstagram(text,products=catalog){
  const lines=text.trim().split(/\n|;/).map(s=>s.trim()).filter(Boolean);
  if(!lines.length)return {action:'ignore'};
  const head=simplify(lines[0]);
@@ -32,14 +32,14 @@ export function parseInstagram(text){
    const key=simplify(l.slice(0,colon));const value=trim(l.slice(colon+1),170);
    if(['producto','cantidad','modalidad','nombre','direccion'].includes(key))fields[key]=value;
   }
-  const product=catalog.find(p=>[p.id,simplify(p.name)].includes(simplify(fields.producto??'')));
+  const product=products.find(p=>p.kind!=='topping'&&[p.id,simplify(p.name),simplify(p.title??p.name)].includes(simplify(fields.producto??'')));
   const qty=Number(fields.cantidad??0),mode=simplify(fields.modalidad??'');
   return {action:'draft',product,qty,mode:mode==='recoger'?'pickup':mode==='entrega'||mode==='domicilio'?'delivery':'',name:trim(fields.nombre??'',80),address:fields.direccion??''};
  }
  const token=/^confirmo ([\da-f]{8})$/.exec(head)?.[1];if(token)return {action:'confirm',token};
  return {action:'ignore'};
 }
-const form='Escribe en un mensaje: PEDIDO; Producto: fresa o pollo_picante; Cantidad: 1; Modalidad: recoger o entrega; Nombre: tu nombre. Si es entrega, agrega Dirección: calle y referencia. El envío cuesta $40 MXN. No envíes datos de pago.';
+const form='Escribe en un mensaje: PEDIDO; Producto: nombre o clave del menú; Cantidad: 1; Modalidad: recoger o entrega; Nombre: tu nombre. Si es entrega, agrega Dirección: calle y referencia. El envío cuesta $40 MXN. No envíes datos de pago.';
 export function processZernio({db,body,profileId,accountId,allowedSender,now=Date.now()}){
  if(!scopedConfig({profileId,accountId,allowedSender}))return {ignored:true};
  if(body?.event==='webhook.test'||body?.test===true)return {ignored:true};
@@ -47,13 +47,12 @@ export function processZernio({db,body,profileId,accountId,allowedSender,now=Dat
  if(body?.event!=='message.received'||m?.direction!=='incoming'||m?.platform!=='instagram'||a?.accountId!==accountId||a?.profileId!==profileId||body?.metadata?.standby||!eventId(event))return {ignored:true};
  const conv=m.conversationId,sender=m.sender?.id,text=short(m.text,1600),sent=Date.parse(m.sentAt);
  if(!pilotId(conv)||sender!==allowedSender||!text||!Number.isFinite(sent)||sent<now-86300000||sent>now+60000)return {ignored:true};
- const key=createHash('sha256').update(JSON.stringify([profileId,accountId,conv,sender])).digest('hex'),parsed=parseInstagram(text);
+ const key=createHash('sha256').update(JSON.stringify([profileId,accountId,conv,sender])).digest('hex'),menu=db.catalog().filter(p=>!p.hidden&&p.kind!=='topping'),parsed=parseInstagram(text,menu);
  if(parsed.action==='ignore')return {ignored:true};
  return db.zTransaction(()=>{
   if(!db.zRegister(event,now))return {duplicate:true};
   const prior=db.zDraft(key);
   if(prior&&prior.sent>sent)return {ignored:true};
-  const menu=db.catalog();
   const unavailable=(id,qty)=>{
    const p=menu.find(p=>p.id===id);return !p||p.paused||Number.isSafeInteger(p.available)&&p.available<qty;
   };

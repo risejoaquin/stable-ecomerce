@@ -38,7 +38,7 @@ export function makeKitchenPrint(db){
   claim(now,eligible){
    db.prepare(`UPDATE gw_kitchen_print_jobs SET state='review'
     WHERE (state='sending' AND deadline<=?) OR (state='queued' AND created<=?)`).run(now,now-freshMs);
-   const next=db.prepare(`SELECT j.order_id,o.folio,o.fulfillment,o.source,o.total_minor,o.payload
+   const next=db.prepare(`SELECT j.order_id,o.folio,o.fulfillment,o.source,o.payment,o.total_minor,o.payload
     FROM gw_kitchen_print_jobs j JOIN gw_orders o ON o.request_id=j.order_id
     WHERE j.state='queued' ORDER BY j.created,j.rowid LIMIT 50`).all();
    for(const row of next){
@@ -53,7 +53,7 @@ export function makeKitchenPrint(db){
      ...data.lines.flatMap(l=>[l.quantity+' x '+display(l.name),money(l.unit*l.quantity)]),
      'Total: '+money(row.total_minor),'Efectivo: '+money(data.cash),'Cambio: '+money(data.change)
     ]:[
-     'Garden Waffles','COMANDA SIMULADA','NO PREPARAR',folio,
+     'Garden Waffles',...(row.payment==='cash'?['COMANDA · PAGO EN EFECTIVO','Cobrar: '+money(row.total_minor)]:['COMANDA SIMULADA','NO PREPARAR']),folio,
      row.fulfillment==='delivery'?'ENTREGA A DOMICILIO':'RECOGER',
      ...data.lines.map(l=>l.quantity+' x '+display(l.name))
     ];

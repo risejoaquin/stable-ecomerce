@@ -2,6 +2,9 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID,createHmac} from 'node:crypto';
 import {openStore} from '../store.mjs';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {makeServer} from '../server.mjs';
 
 const site='https://garden.example',secret='whsec_inventory_fixture',key='operator-inventory-fixture-key';
@@ -191,4 +194,42 @@ test('piloto completo: pedido para recoger, domicilio y mostrador comparten rece
   assert.equal(report.history[0].differenceCents,-500);assert.equal(report.history[0].salesCents,9500);
  }
 
+});
+
+test('el mínimo avisa al llegar al umbral sin bloquear recetas; reponer o limpiar el mínimo quita el aviso',async t=>{
+ const set=(minimum)=>f.post("/api/operators/inventory/minimum",{ingredientId:"harina",minimum},f.operator);
+ const f=await fixture(t),path='/api/operators/inventory/alerts';
+ const alerts=async()=>await (await fetch(f.base+path,{headers:f.operator})).json();
+ assert.equal((await fetch(f.base+path)).status,401);
+ assert.equal((await f.post('/api/operators/inventory/minimum',{ingredientId:'harina',minimum:500},{origin:site})).status,401);
+ assert.equal((await f.ingredient('harina')).status,200);
+ assert.equal((await set(-1)).status,400);
+ assert.equal((await set('500')).status,400);
+ assert.equal((await f.recipe('fresa',[part('harina',100)])).status,200);
+ assert.equal((await f.move('harina',600)).status,200);
+ assert.equal((await set(500)).status,200);
+ assert.deepEqual((await alerts()).lowStock,[]);
+ assert.equal((await f.cash([line()])).status,200);
+ const rows=(await alerts()).lowStock;
+ assert.deepEqual(rows.map(i=>[i.id,i.quantity,i.minimum,i.unit]),[['harina',500,500,'g']]);
+ assert.equal((await f.inv()).ingredients[0].lowStock,true);
+ assert.equal((await f.product('fresa')).available,5);
+ assert.equal((await f.move('harina',100)).status,200);
+ assert.deepEqual((await alerts()).lowStock,[]);
+ assert.equal((await f.move('harina',-501,{kind:'adjustment',note:'Conteo'})).status,200);
+ assert.equal((await f.product('fresa')).available,0);
+ assert.equal((await set(null)).status,200);
+ assert.deepEqual((await alerts()).lowStock,[]);
+ assert.equal((await f.product('fresa')).available,0);
+});
+
+test('el mínimo se conserva al volver a abrir un archivo SQLite',()=>{
+ const tmp=mkdtempSync(join(tmpdir(),'gw-stock-alert-')),path=join(tmp,'data.sqlite');
+ let db=openStore(path);
+ try{
+  db.inventory.setupIngredient({id:'harina',name:'Harina',unit:'g'});
+  db.inventory.setMinimum({ingredientId:'harina',minimum:0});
+  db.close();db=openStore(path);
+  assert.deepEqual(db.inventory.lowStock().map(i=>[i.id,i.minimum]),[['harina',0]]);
+ }finally{db.close();rmSync(tmp,{recursive:true,force:true});}
 });

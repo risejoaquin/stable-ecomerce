@@ -24,6 +24,7 @@ export function quote(items,mode,{includeLegacy=false,products=catalog}={}){
   const p=choices.find(x=>x.id===id);
   return {id,name:p.name,unit:p.cents,quantity};
  });
+ if(counts.size&&[...counts.keys()].every(id=>choices.find(p=>p.id===id)?.kind==='topping'))throw new Error('Agrega al menos un waffle para pedir extras.');
  const subtotal=lines.reduce((n,l)=>n+l.unit*l.quantity,0),delivery=mode==='delivery'?DELIVERY_MINOR:0;
  return {lines,subtotal,delivery,total:subtotal+delivery};
 }
@@ -34,7 +35,7 @@ const fulfillmentPaths=Object.freeze({
 });
 export const fulfillmentTargets=Object.freeze(['preparing','ready_pickup','out_for_delivery','completed']);
 export function operationalStatus(o){
- if(!(o.source==='web'&&o.payment==='paid'||o.source==='pos'&&o.payment==='cash'))return 'awaiting_payment';
+ if(!(o.source==='web'&&['paid','cash'].includes(o.payment)||o.source==='pos'&&o.payment==='cash'))return 'awaiting_payment';
  return o.fulfillment_stage||'received';
 }
 export function nextFulfillment(o){return (Object.hasOwn(fulfillmentPaths,o.fulfillment)?fulfillmentPaths[o.fulfillment]:null)?.[operationalStatus(o)]??null;}

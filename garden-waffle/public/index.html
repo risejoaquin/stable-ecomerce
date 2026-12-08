@@ -19,7 +19,7 @@
 <div class="tracking-actions"><button id="tracking-refresh" class="outline" type="button">Actualizar estado</button>
 <a id="tracking-directions" class="outline" href="#recoger" hidden>Ver punto de recogida</a></div></div>
 </section>
-<section id="carrito" class="section checkout storefront"><div><div class="eyebrow">TU PEDIDO</div><h2>Tu carrito</h2><div id="lines"></div></div><form id="order"><h3>Termina tu pedido</h3><label>Modalidad<select id="mode"><option value="pickup">Recoger</option><option value="delivery">Entrega a domicilio</option></select></label><p id="pickup-checkout" class="pickup-inline" hidden><a href="#recoger">Ver punto de recogida</a></p><label>Tu nombre<input id="customer" maxlength="80" required autocomplete="off"></label><label id="address-label" hidden>Dirección de entrega<input id="address" maxlength="170" autocomplete="off"></label><div id="totals"></div><p id="shop-paused" class="message" role="status" hidden>La cocina pausó nuevos pedidos web. Tu carrito se conserva.</p><p class="pickup-inline">Los cobros reales aún no están habilitados. Usa datos ficticios.</p><button class="btn" id="checkout">Continuar con Stripe</button><p id="web-message" class="message" role="status"></p></form></section>
+<section id="carrito" class="section checkout storefront"><div><div class="eyebrow">TU PEDIDO</div><h2>Tu carrito</h2><div id="lines"></div></div><form id="order"><h3>Termina tu pedido</h3><label>Modalidad<select id="mode"><option value="pickup">Recoger</option><option value="delivery">Entrega a domicilio</option></select></label><p id="pickup-checkout" class="pickup-inline" hidden><a href="#recoger">Ver punto de recogida</a></p><label>Tu nombre<input id="customer" maxlength="80" required autocomplete="off"></label><label id="address-label" hidden>Dirección de entrega<input id="address" maxlength="170" autocomplete="off"></label><label id="payment-choice" hidden>Método de pago<select id="payment-method"><option value="stripe">Tarjeta en Stripe</option><option value="cash">Efectivo al recibir</option></select></label><div id="totals"></div><p id="shop-paused" class="message" role="status" hidden>La cocina pausó nuevos pedidos web. Tu carrito se conserva.</p><p class="pickup-inline">Los cobros reales aún no están habilitados. Usa datos ficticios.</p><button class="btn" id="checkout">Continuar con Stripe</button><p id="web-message" class="message" role="status"></p></form></section>
 <section id="caja" class="section operator" aria-labelledby="ops-title">
 <div class="eyebrow">OPERACIÓN</div><h1 id="ops-title">Caja y pedidos</h1>
 <form id="operator-login" class="ops-login" method="post" action="/api/operators/login"><h2>Acceso de operador</h2><p>Inicia sesión para registrar ventas y consultar pedidos.</p>
@@ -27,7 +27,7 @@
 <button class="btn" id="sign-in" disabled>Entrar a caja</button></form>
 <p id="auth-message" class="message" role="status">Comprobando la sesión…</p>
 <div id="operator-panel" hidden>
-  <div class="ops-toolbar"><div class="shop-availability"><span id="shop-status" role="status">Consultando pedidos web…</span><button id="shop-toggle" type="button" class="outline" hidden>Pausar pedidos web</button></div><button id="sign-out" type="button" class="text-action">Cerrar sesión</button></div>
+  <div class="ops-toolbar"><div class="shop-availability"><span id="shop-status" role="status">Consultando pedidos web…</span><button id="shop-toggle" type="button" class="outline" hidden>Pausar pedidos web</button></div><button id="stock-alert" type="button" class="stock-alert" aria-live="polite" hidden></button><button id="sign-out" type="button" class="text-action">Cerrar sesión</button></div>
   <nav class="ops-nav" aria-label="Vistas de operación">
     <button type="button" class="outline" id="view-pos" aria-controls="panel-pos" aria-pressed="true">Caja</button>
     <button type="button" class="outline" id="view-crm" aria-controls="crm" aria-pressed="false">Pedidos</button>
@@ -38,11 +38,11 @@
   </nav>
   <div class="checkout ops-workspace">
     <section id="operator-menu" class="ops-card" aria-labelledby="operator-menu-title" hidden>
-      <h2 id="operator-menu-title">Precios y disponibilidad</h2>
+      <h2 id="operator-menu-title">Productos, extras y disponibilidad</h2>
       <p class="ops-hint">Los cambios aplican a pedidos nuevos en tienda, caja e Instagram. Reanudar no repone ingredientes ni modifica tickets existentes.</p>
       <button id="operator-menu-refresh" type="button" class="outline">Actualizar menú</button>
       <p id="operator-menu-message" class="message" role="status"></p>
-      <div id="operator-menu-list"></div>
+      <button id="operator-menu-add" type="button" class="outline">Agregar producto o extra</button><div id="operator-menu-list"></div>
     </section>
     <div id="panel-pos">
       <form id="cashier"><h2>Venta de mostrador</h2><p id="cash-today" class="ops-hint" role="status" hidden></p>
@@ -125,6 +125,13 @@
       <div id="inventory-content" hidden>
         <section aria-labelledby="stock-title">
           <h3 id="stock-title">Insumos y existencias</h3><ul id="stock-list" class="inventory-list"></ul>
+          <details class="ops-fold"><summary>Configurar alerta de stock bajo</summary>
+            <form id="minimum-form"><label>Insumo<select id="minimum-ingredient" required></select></label>
+              <label id="minimum-label">Cantidad mínima<input id="minimum-quantity" type="number" inputmode="numeric" min="0" max="1000000000" step="1" aria-describedby="minimum-help"></label>
+              <p id="minimum-help" class="ops-hint">Se avisa al llegar al mínimo. Déjalo vacío para quitar el aviso. No cambia las porciones disponibles.</p>
+              <button id="minimum-save" type="submit" class="btn">Guardar mínimo</button>
+            </form>
+          </details>
         </section>
         <details class="ops-fold"><summary>Dar de alta un insumo</summary>
           <form id="ingredient-form">

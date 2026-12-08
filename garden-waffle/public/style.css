@@ -174,3 +174,5 @@ body[data-page="pos"] .operator{font-variant-numeric:tabular-nums}
 .menu-photo .art{height:100%}
 .menu-photo-note{font-size:.82rem;margin:-.1rem 0 1rem}
 @media(max-width:620px){.hero-brand{padding:.6rem .75rem 1.1rem}.hero-brand-mark{width:min(76%,225px)}}
+.stock-alert{min-height:44px;padding:.4rem .65rem;border:1px solid #976642;border-radius:.38rem;background:#fff0d7;color:#683618;font:650 .85rem system-ui,sans-serif;cursor:pointer}
+.stock-low{background:#fff0d7;color:#683618}

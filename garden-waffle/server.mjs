@@ -3,7 +3,7 @@ import {createServer} from 'node:http';
 import {randomUUID,timingSafeEqual,createHash,createHmac} from 'node:crypto';
 import {pathToFileURL} from 'node:url';
 import {readFile} from 'node:fs/promises';
-import {quote,validRequestId,operationalStatus,fulfillmentTargets,nextFulfillment} from './domain.mjs';
+import {quote,DELIVERY_MINOR,validRequestId,operationalStatus,fulfillmentTargets,nextFulfillment} from './domain.mjs';
 import {openStore} from './store.mjs';
 import {makeStripeRefunds} from './refunds.mjs';
 import {makeOperatorAuth} from './operators-auth.mjs';
@@ -14,7 +14,7 @@ const err=(status,message,extra={})=>Object.assign(new Error(message),{status,..
 const digest=x=>createHash('sha256').update(x).digest();
 const same=(a,b)=>typeof a==='string'&&typeof b==='string'&&timingSafeEqual(digest(a),digest(b));
 const stripeSessionId=id=>typeof id==='string'&&/^cs_test_[a-zA-Z0-9_]+$/.test(id);
-const checkoutStatus=o=>o.payment==='paid'?'paid':o.checkout_state||'open';
+const checkoutStatus=o=>o.payment==='cash'?(o.cash_received?'cash_received':'cash_due'):o.payment==='paid'?'paid':o.checkout_state||'open';
 const publicOrder=o=>({folio:o.folio,payment:o.payment,total:o.total_minor,source:o.source,created:o.created,fulfillment:o.fulfillment,fulfillmentStatus:operationalStatus(o),...(o.source==='web'?{checkoutStatus:checkoutStatus(o)}:{})});
 const CHECKOUT_RETRY_WINDOW_MS=23*3600*1000;
 async function jsonBody(req,max=32*1024){
@@ -38,7 +38,7 @@ function googlePickupEmbed(value){
   return u.origin==='https://www.google.com'&&u.pathname==='/maps/embed'&&!u.username&&!u.password&&!u.hash&&u.searchParams.has('pb')&&[...u.searchParams.keys()].every(k=>k==='pb')?u.href:'';
  }catch{return '';}
 }
-export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site='',pickupAddress='',pickupMapEmbed='',fetcher=fetch,zernio={},cashNow=Date.now,printToken='',printNow=Date.now}){
+export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site='',pickupAddress='',pickupMapEmbed='',fetcher=fetch,zernio={},cashNow=Date.now,printToken='',printNow=Date.now,webCash=false}){
  const mapEmbed=pickupAddress.trim()?googlePickupEmbed(pickupMapEmbed):'';
  const canStripe=/^(?:sk|rk)_test_/.test(stripeKey)&&/^whsec_/.test(webhookSecret)&&/^https:\/\/[^/]+$/.test(site);
  const igReady=isZernioPilotReady(zernio);
@@ -53,7 +53,7 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
  const printable=id=>{
   const o=db.get(id);
   if(!o||stockStatus(o)==='hold')return false;
-  return o.source==='pos'&&o.payment==='cash'||o.source==='web'&&o.payment==='paid'&&operationalStatus(o)==='received'
+  return o.source==='pos'&&o.payment==='cash'||o.source==='web'&&['paid','cash'].includes(o.payment)&&operationalStatus(o)==='received'
    &&!['full','pending'].includes(refunds.summary(o).refundStatus);
  };
  const printIfReady=id=>{if(printOn&&printable(id))db.print.enqueue(id,printNow());};
@@ -153,20 +153,33 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
     checkOps(req);
     const o=db.folio(manualPrint[1]);
     if(!o)throw err(404,'Pedido no localizado.');
-    const reservation=db.zTransaction(()=>db.print.reserveManual(o.request_id,printNow()));
+    const reservation=db.zTransaction(()=>{
+     const current=db.get(o.request_id);
+     if(operationalStatus(current)==='awaiting_payment')throw err(409,'El pedido aún no tiene pago confirmado.',{code:'print_unpaid'});
+     if(stockStatus(current)==='hold')throw err(409,'El pedido está retenido por falta de ingredientes.',{code:'inventory_hold'});
+     if(current.source==='web'&&['full','pending'].includes(refunds.summary(current).refundStatus))throw err(409,'El pedido está retenido por un reembolso.',{code:'fulfillment_refund_hold'});
+     return db.print.reserveManual(current.request_id,printNow());
+    });
     if(reservation.blocked)throw err(409,'El conector ya tomó esta comanda. Revisa el estado antes de imprimir una copia.');
     return respond(200,{ok:true,printStatus:reservation.state});
    }
    if(m==='GET'&&p==='/healthz')return respond(db.ok()?200:503,{ok:db.ok()});
-   if(m==='GET'&&p==='/api/catalog')return respond(200,{catalog:db.catalog().map(({revision,...p})=>p),stripe:canStripe,ordersOpen:db.ordersOpen(),demo:true,pickupAddress:clean(pickupAddress,170),...(mapEmbed?{pickupMapEmbed:mapEmbed}:{})});
+   if(m==='GET'&&p==='/api/catalog')return respond(200,{catalog:db.catalog().filter(p=>!p.hidden).map(({revision,hidden,...p})=>p),stripe:canStripe,...(webCash?{webCash:true}:{}),deliveryFee:DELIVERY_MINOR,ordersOpen:db.ordersOpen(),demo:true,pickupAddress:clean(pickupAddress,170),...(mapEmbed?{pickupMapEmbed:mapEmbed}:{})});
    if(m==='GET'&&p==='/api/operators/menu'){checkOps(req);return respond(200,{catalog:db.catalog()});}
    const menuRoute=p.match(/^\/api\/operators\/menu\/([a-z0-9_-]{1,40})$/);
    if(m==='POST'&&menuRoute){
     checkOps(req);
     if(!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type']??''))throw err(415,'Se espera JSON.');
-    const {body}=await jsonBody(req,512);
+    const {body}=await jsonBody(req,4096);
     if(!Number.isSafeInteger(body?.cents)||body.cents<1||body.cents>1000000||typeof body?.paused!=='boolean'||!Number.isSafeInteger(body?.revision)||body.revision<0)throw err(400,'Indica un precio entre $0.01 y $10,000 MXN y el estado del producto.');
-    const result=db.zTransaction(()=>db.saveMenu(menuRoute[1],body));
+    const create=body.create===true;
+    let details;
+    if(create||Object.hasOwn(body,'details')){
+     const {title,description,tag,kind,hidden}=body.details??{};
+     if(typeof title!=='string'||!title.trim()||title.trim().length>70||typeof description!=='string'||description.trim().length>240||typeof tag!=='string'||tag.trim().length>30||!['waffle','topping'].includes(kind)||typeof hidden!=='boolean'||create&&(body.revision!==0||!/^item_[a-f0-9]{24}$/.test(menuRoute[1])))throw err(400,'Revisa nombre, descripción, categoría y visibilidad.');
+     details={title:clean(title,70),description:clean(description,240),tag:clean(tag,30),kind,hidden};
+    }
+    const result=db.zTransaction(()=>db.saveMenu(menuRoute[1],{...body,create,details}));
     if(result===null)throw err(404,'Producto no localizado.');
     if(result===false)throw err(409,'El menú se editó en otra sesión. Actualízalo antes de guardar.',{code:'menu_conflict'});
     return respond(200,{catalog:result});
@@ -201,9 +214,10 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
     return respond(200,{date,timezone,...db.cashSalesRange(start,end)});
    }
    if(m==='GET'&&p==='/api/operators/inventory'){checkOps(req);return respond(200,db.inventory.dto());}
+   if(m==='GET'&&p==='/api/operators/inventory/alerts'){checkOps(req);return respond(200,{lowStock:db.inventory.lowStock()});}
    const recipeRoute=p.match(/^\/api\/operators\/inventory\/recipes\/([a-z0-9_-]{1,40})$/);
    const stockRetryRoute=p.match(/^\/api\/operators\/orders\/([a-f\d-]{36})\/inventory\/retry$/i);
-   if(m==='POST'&&(p==='/api/operators/inventory/ingredients'||p==='/api/operators/inventory/movements'||recipeRoute||stockRetryRoute)){
+   if(m==='POST'&&(p==='/api/operators/inventory/ingredients'||p==='/api/operators/inventory/movements'||p==='/api/operators/inventory/minimum'||recipeRoute||stockRetryRoute)){
     checkOps(req);
     if(!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type']??''))throw err(415,'Se espera JSON.');
     const {body}=await jsonBody(req,8192);
@@ -211,7 +225,7 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
      if(stockRetryRoute){
       const o=db.folio(stockRetryRoute[1]);
       if(!o)throw err(404,'Pedido no localizado.');
-      if(o.source!=='web'||o.payment!=='paid'||!['hold','deducted'].includes(stockStatus(o)))throw err(409,'El pedido no tiene un descuento de stock pendiente.');
+      if(o.source!=='web'||!['paid','cash'].includes(o.payment)||!['hold','deducted'].includes(stockStatus(o)))throw err(409,'El pedido no tiene un descuento de stock pendiente.');
       if(['full','pending'].includes(refunds.summary(o).refundStatus))throw err(409,'Este pedido está retenido por un reembolso.');
       db.inventory.settle(o);
       if(stockStatus(o)==='hold')throw err(409,'Faltan ingredientes. Registra la entrada y vuelve a intentar.',{code:'inventory_unavailable'});
@@ -219,11 +233,28 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
       return {order:staffOrder(o)};
      }
      if(recipeRoute)db.inventory.setRecipe(recipeRoute[1],body);
+     else if(p.endsWith('/minimum'))db.inventory.setMinimum(body);
      else if(p.endsWith('/ingredients'))db.inventory.setupIngredient(body);
      else db.inventory.movement(body);
      return {inventory:db.inventory.dto()};
     });
     return respond(200,changed);
+   }
+   const cashRoute=p.match(/^\/api\/operators\/orders\/([a-f\d-]{36})\/cash-received$/i);
+   if(m==='POST'&&cashRoute){
+    checkOps(req);
+    if(!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type']??''))throw err(415,'Se espera JSON.');
+    const {body}=await jsonBody(req,1024);
+    const order=db.zTransaction(()=>{
+     const o=db.folio(cashRoute[1]);
+     if(!o)throw err(404,'Pedido no localizado.');
+     if(o.source!=='web'||o.payment!=='cash')throw err(409,'No es un pedido web en efectivo.');
+     if(!Number.isSafeInteger(body?.amountCents)||body.amountCents!==o.total_minor)throw err(400,'El monto debe coincidir con el total del pedido.');
+     if(o.cash_received)return staffOrder(o);
+     if(!['ready_pickup','out_for_delivery'].includes(operationalStatus(o)))throw err(409,'Registra el efectivo al entregar el pedido.');
+     return staffOrder(db.acceptCash(o.request_id,new Date().toISOString()));
+    });
+    return respond(200,{order});
    }
    const fulfillmentRoute=p.match(/^\/api\/operators\/orders\/([a-f\d-]{36})\/fulfillment$/i);
    if(m==='POST'&&fulfillmentRoute){
@@ -240,6 +271,7 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
      if(stockStatus(o)==='hold')throw err(409,'Este pedido está retenido por falta de ingredientes.',{code:'inventory_hold'});
      if(current==='awaiting_payment')throw err(409,'El pedido no tiene un pago confirmado.',{code:'fulfillment_unpaid'});
      if(o.source==='web'&&['pending','full'].includes(refunds.summary(o).refundStatus))throw err(409,'El reembolso en proceso o total impide avanzar este pedido.',{code:'fulfillment_refund_hold'});
+     if(target==='completed'&&o.source==='web'&&o.payment==='cash'&&!o.cash_received)throw err(409,'Registra el efectivo recibido antes de completar.',{code:'cash_not_received'});
      if(target!==nextFulfillment(o))throw err(409,'Ese paso no corresponde al estado o modalidad del pedido.',{code:'fulfillment_invalid_transition'});
      db.fulfillmentStage(o.request_id,target,new Date().toISOString());
      return staffOrder(db.get(o.request_id));
@@ -298,8 +330,11 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
     let a=attempts.get(ip);if(!a||now>a.until){a={until:now+60000,n:0};attempts.set(ip,a);}
     if(++a.n>90)throw err(429,'Intenta de nuevo en un minuto.');
     const pos=p.endsWith('/sales');if(pos)checkOps(req);
-    if(!pos&&!canStripe)throw err(503,'El pago en línea no está disponible.');
     const {body}=await jsonBody(req);
+    if(!pos&&body?.paymentMethod!==undefined&&!['stripe','cash'].includes(body.paymentMethod))throw err(400,'Método de pago inválido.');
+    const cashWeb=!pos&&body?.paymentMethod==='cash';
+    if(!pos&&!cashWeb&&!canStripe)throw err(503,'El pago en línea no está disponible.');
+    if(cashWeb&&!webCash)throw err(409,'Por ahora no se aceptan pedidos web en efectivo.',{code:'cash_disabled'});
     if(!body||!validRequestId(body.requestId))throw err(400,'Identificador de pedido inválido.');
     const mode=pos?'pickup':body.mode;
     const name=pos?'Mostrador':clean(body.name,80),address=mode==='delivery'?clean(body.address,170):'';
@@ -318,19 +353,19 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
      }
      if(pos&&(!Number.isSafeInteger(cash)||cash<q.total||cash>10000000))throw err(400,'El efectivo debe cubrir el total.');
      const details={...q,name,address,cash,change:pos?cash-q.total:null};
-     const fingerprint=digest(JSON.stringify([source,mode,details])).toString('hex');
+     const fingerprint=digest(JSON.stringify(cashWeb?[source,mode,details,'cash']: [source,mode,details])).toString('hex');
      if(existing){
       if(existing.fingerprint!==fingerprint)throw err(409,'Este identificador ya pertenece a otro intento.');
       return existing;
      }
-     if(q.lines.some(l=>menu.find(p=>p.id===l.id)?.paused))throw err(409,'Un producto del pedido está agotado. Ajusta las piezas antes de confirmar.',{code:'inventory_unavailable'});
+     if(q.lines.some(l=>menu.some(p=>p.id===l.id&&(p.paused||p.hidden))))throw err(409,'Un producto del pedido está agotado. Ajusta las piezas antes de confirmar.',{code:'inventory_unavailable'});
      if(!pos&&!db.ordersOpen())throw err(409,'La cocina pausó los nuevos pedidos web. Conserva tu carrito.',{code:'store_closed'});
-     const order=db.put({request_id:body.requestId,folio:randomUUID(),fingerprint,source,payment:pos?'cash':'unpaid',created:new Date().toISOString(),fulfillment:mode,total_minor:q.total,details});
+     const order=db.put({request_id:body.requestId,folio:randomUUID(),fingerprint,source,payment:pos||cashWeb?'cash':'unpaid',created:new Date().toISOString(),fulfillment:mode,total_minor:q.total,details});
      db.inventory.capture(order.request_id,order.details.lines);
-     if(pos){db.inventory.settle(order);db.cashRegister.capture(order.request_id);printIfReady(order.request_id);}
+     if(pos||cashWeb){db.inventory.settle(order);if(pos)db.cashRegister.capture(order.request_id);printIfReady(order.request_id);}
      return order;
     });
-    return respond(200,pos?{...staffOrder(o),printerConnection:printHealth()}:{...publicOrder(o),url:await checkout(o)});
+    return respond(200,pos?{...staffOrder(o),printerConnection:printHealth()}:cashWeb?publicOrder(o):{...publicOrder(o),url:await checkout(o)});
    }
    if(m==='GET'&&urls[p]){const [f,mime]=urls[p];const buf=await readFile(new URL('./public/'+f,import.meta.url));res.writeHead(200,{'Content-Type':mime,'Cache-Control':f==='index.html'?'no-store':'no-cache'});res.end(p==='/caja'?buf.toString('utf8').replace('data-page="store"','data-page="pos"'):buf);return;}
    return respond(404,{error:'Ruta no encontrada.'});
@@ -341,7 +376,7 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  const db=openStore(process.env.GW_DB_PATH||'./data/garden.sqlite');
- const app=makeServer({db,operatorKey:process.env.GW_OPERATOR_KEY,stripeKey:process.env.GW_STRIPE_TEST_KEY,webhookSecret:process.env.GW_STRIPE_WEBHOOK_SECRET,site:process.env.GW_PUBLIC_URL,pickupAddress:process.env.GW_PICKUP_ADDRESS,pickupMapEmbed:process.env.GW_PICKUP_MAP_EMBED_URL,printToken:process.env.GW_KITCHEN_PRINT_TOKEN,zernio:{secret:process.env.GW_ZERNIO_WEBHOOK_SECRET,apiKey:process.env.GW_ZERNIO_API_KEY,accountId:process.env.GW_ZERNIO_ACCOUNT_ID,profileId:process.env.GW_ZERNIO_PROFILE_ID,allowedSender:process.env.GW_ZERNIO_TEST_SENDER_ID}});
+ const app=makeServer({db,operatorKey:process.env.GW_OPERATOR_KEY,stripeKey:process.env.GW_STRIPE_TEST_KEY,webhookSecret:process.env.GW_STRIPE_WEBHOOK_SECRET,site:process.env.GW_PUBLIC_URL,pickupAddress:process.env.GW_PICKUP_ADDRESS,pickupMapEmbed:process.env.GW_PICKUP_MAP_EMBED_URL,printToken:process.env.GW_KITCHEN_PRINT_TOKEN,webCash:process.env.GW_WEB_CASH==='1',zernio:{secret:process.env.GW_ZERNIO_WEBHOOK_SECRET,apiKey:process.env.GW_ZERNIO_API_KEY,accountId:process.env.GW_ZERNIO_ACCOUNT_ID,profileId:process.env.GW_ZERNIO_PROFILE_ID,allowedSender:process.env.GW_ZERNIO_TEST_SENDER_ID}});
  app.listen(Number(process.env.PORT||3000),'0.0.0.0',()=>console.log('Garden Waffle listo'));
  process.once('SIGTERM',()=>app.close(()=>{db.close();process.exit(0);}));
 }

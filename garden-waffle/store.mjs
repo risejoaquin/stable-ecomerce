@@ -24,6 +24,8 @@ export function openStore(path){
   sku TEXT PRIMARY KEY, cents INTEGER NOT NULL CHECK(cents BETWEEN 1 AND 1000000),
   paused INTEGER NOT NULL CHECK(paused IN (0,1)), revision INTEGER NOT NULL
  );
+ CREATE TABLE IF NOT EXISTS gw_menu_product_details(sku TEXT PRIMARY KEY,title TEXT NOT NULL,description TEXT NOT NULL,tag TEXT NOT NULL,kind TEXT NOT NULL CHECK(kind IN ('waffle','topping')),hidden INTEGER NOT NULL CHECK(hidden IN (0,1)));
+ CREATE TABLE IF NOT EXISTS gw_web_cash_receipts(order_id TEXT PRIMARY KEY REFERENCES gw_orders(request_id),received TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS gw_pilot_settings(name TEXT PRIMARY KEY,val INTEGER NOT NULL CHECK(val IN (0,1)));
  CREATE TABLE IF NOT EXISTS gw_fulfillment (
   order_id TEXT PRIMARY KEY REFERENCES gw_orders(request_id),
@@ -50,29 +52,50 @@ export function openStore(path){
  `);
  const insert=db.prepare('INSERT OR IGNORE INTO gw_orders (request_id,fingerprint,folio,created,source,payment,fulfillment,total_minor,payload) VALUES(?,?,?,?,?,?,?,?,?)');
  const orderSelect=`SELECT gw_orders.*,gw_stripe_checkout_states.status AS checkout_state,
-  gw_fulfillment.stage AS fulfillment_stage,gw_fulfillment.changed AS fulfillment_changed
+  gw_web_cash_receipts.received AS cash_received,gw_fulfillment.stage AS fulfillment_stage,gw_fulfillment.changed AS fulfillment_changed
   FROM gw_orders
   LEFT JOIN gw_stripe_checkout_states ON gw_orders.request_id=gw_stripe_checkout_states.order_id
+  LEFT JOIN gw_web_cash_receipts ON gw_orders.request_id=gw_web_cash_receipts.order_id
   LEFT JOIN gw_fulfillment ON gw_orders.request_id=gw_fulfillment.order_id`;
  const get=db.prepare(orderSelect+' WHERE request_id=?');
  const byFolio=db.prepare(orderSelect+' WHERE folio=?');
  const map=x=>x&&({...x,details:JSON.parse(x.payload)});
- const inventory=makeInventory(db);
+
  const options=db.prepare('SELECT cents,paused,revision FROM gw_menu_options WHERE sku=?');
  const saveMenu=db.prepare(`INSERT INTO gw_menu_options(sku,cents,paused,revision) VALUES(?,?,?,1)
    ON CONFLICT(sku) DO UPDATE SET cents=excluded.cents,paused=excluded.paused,revision=gw_menu_options.revision+1`);
- const catalog=()=>baseCatalog.map(p=>{
+ const detailRows=db.prepare('SELECT * FROM gw_menu_product_details ORDER BY rowid');
+ const saveDetails=db.prepare(`INSERT INTO gw_menu_product_details(sku,title,description,tag,kind,hidden) VALUES(?,?,?,?,?,?)
+   ON CONFLICT(sku) DO UPDATE SET title=excluded.title,description=excluded.description,tag=excluded.tag,kind=excluded.kind,hidden=excluded.hidden`);
+ const allProducts=()=>{
+  const catalog=new Map(baseCatalog.map(p=>[p.id,{...p,kind:'waffle',hidden:false}]));
+  for(const row of detailRows.all()){
+   const {sku:id,title,description,tag,kind,hidden}=row;
+   catalog.set(id,{...catalog.get(id),id,name:title,title,description,tag,kind,hidden:!!hidden,color:catalog.get(id)?.color??'berry'});
+  }
+  return [...catalog.values()];
+ };
+ const inventory=makeInventory(db,allProducts);
+ const catalog=()=>allProducts().map(p=>{
   const row=options.get(p.id),stock=inventory.availability(p.id),paused=row?.paused===1;
-  return {...p,cents:row?.cents??p.cents,paused,available:paused?0:stock,revision:row?.revision??0};
+  return {...p,cents:row?.cents??p.cents,paused,available:paused||p.hidden?0:stock,revision:row?.revision??0};
  });
  return {
   inventory,catalog,print:makeKitchenPrint(db),cashRegister:makeCashRegister(db),
   saveMenu(id,input){
    const current=catalog().find(p=>p.id===id);
-   if(!current)return null;
-   if(current.revision!==input.revision)return false;
-   if(current.cents!==input.cents||current.paused!==input.paused)saveMenu.run(id,input.cents,input.paused?1:0);
+   if(!current&&!input.create)return null;
+   if(input.create&&(current||catalog().length>=60)||current&&current.revision!==input.revision)return false;
+   const details=input.details;
+   if(details&&current&&details.kind!==current.kind)return false;
+   const detailChanged=details&&(!current||['title','description','tag','kind','hidden'].some(k=>current[k]!==details[k]));
+   if(detailChanged)saveDetails.run(id,details.title,details.description,details.tag,details.kind,Number(details.hidden));
+   if(!current||detailChanged||current.cents!==input.cents||current.paused!==input.paused)saveMenu.run(id,input.cents,input.paused?1:0);
    return catalog();
+  },
+  acceptCash(id,when){
+   db.prepare('INSERT OR IGNORE INTO gw_web_cash_receipts VALUES(?,?)').run(id,when);
+   return map(get.get(id));
   },
   put(input){insert.run(input.request_id,input.fingerprint,input.folio,input.created,input.source,input.payment,input.fulfillment,input.total_minor,JSON.stringify(input.details));return map(get.get(input.request_id));},
   get:id=>map(get.get(id)),folio:folio=>map(byFolio.get(folio)),

@@ -128,3 +128,13 @@ test('respaldo manual de mostrador retira el ticket pendiente aun con un conecto
  assert.equal(await h.claim(),null);
  assert.deepEqual(await (await h.printing(o.folio)).json(),{connection:'connected',state:'manual'});
 });
+test('un pedido Stripe todavía impago no tiene respaldo manual ni comanda automática',async t=>{
+ const h=await harness(t),o=await h.checkout();
+ assert.equal(await h.claim(),null);
+ const res=await h.manual(o);
+ assert.equal(res.status,409);
+ assert.equal((await res.json()).code,'print_unpaid');
+ await h.pay(o);
+ assert.equal((await h.manual(o)).status,200);
+ assert.equal(await h.claim(),null);
+});

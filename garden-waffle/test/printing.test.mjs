@@ -412,15 +412,16 @@ test('Cocina refresca las comandas visibles sin imprimir y se detiene al salir',
  },{window:{setTimeout(fn,ms){assert.equal(ms,15000);timers.set(++token,fn);return token;},clearTimeout(id){timers.delete(id);},print(){prints++;}}});
  assert.equal(checks,1);assert.equal(timers.size,0);
  await f.get('view-kitchen').fire('click');
- assert.equal(timers.size,1);
+ await new Promise(setImmediate);
+ assert.equal(timers.size,1);assert.equal(checks,2);
  const next=async()=>{const [id,fn]=[...timers][0];timers.delete(id);await fn();};
  orders=[{folio:'23b033dc-d440-4c7b-bf0e-3fdb532f71c9',source:'web',payment:'paid',fulfillmentStatus:'received',fulfillment:'pickup',refundStatus:'none',details:{lines:[{quantity:1,name:'Fresa y crema'}]}}];
  await next();
- assert.equal(checks,2);assert.equal(prints,0);assert.equal(timers.size,1);
+ assert.equal(checks,3);assert.equal(prints,0);assert.equal(timers.size,1);
  assert.match(f.get('kitchen-sync').textContent,/Última actualización: /);
  assert.match(f.get('kitchen-list').text().join(' '),/Fresa y crema/);
  const grid=f.get('kitchen-list').children[0];
- await next();assert.equal(checks,3);assert.equal(f.get('kitchen-list').children[0],grid);
+ await next();assert.equal(checks,4);assert.equal(f.get('kitchen-list').children[0],grid);
  await f.get('view-pos').fire('click');
  assert.equal(timers.size,0);
 });
@@ -438,19 +439,19 @@ test('Cocina reanuda al volver a la pestaña, conserva la cola sin red y limpia 
  }});
  const visibility=async hidden=>{f.document.hidden=hidden;listeners.get('visibilitychange')();await new Promise(setImmediate);};
  await f.get('view-kitchen').fire('click');
- assert.equal(timers.size,1);assert.equal(checks,1);
+ assert.equal(timers.size,1);assert.equal(checks,2);
  await visibility(true);
- assert.equal(timers.size,0);assert.equal(checks,1);
+ assert.equal(timers.size,0);assert.equal(checks,2);
  response={httpError:503,error:'Sin conexión'};
  await visibility(false);
- assert.equal(checks,2);assert.equal(timers.size,1);
+ assert.equal(checks,3);assert.equal(timers.size,1);
  assert.match(f.get('kitchen-message').textContent,/Se conservan los últimos pedidos/);
  assert.match(f.get('kitchen-list').text().join(' '),/Fresa y crema/);
  const tick=async()=>{const [id,fn]=[...timers][0];timers.delete(id);await fn();};
  response=null;await tick();
- assert.equal(checks,3);assert.equal(f.get('kitchen-message').textContent,'Cola actualizada.');
+ assert.equal(checks,4);assert.equal(f.get('kitchen-message').textContent,'Cola actualizada.');
  response={httpError:401,error:'Sesión expirada'};await tick();
- assert.equal(checks,4);assert.equal(timers.size,0);assert.equal(f.get('operator-panel').hidden,true);
+ assert.equal(checks,5);assert.equal(timers.size,0);assert.equal(f.get('operator-panel').hidden,true);
  assert.doesNotMatch(f.get('kitchen-list').text().join(' '),/Fresa y crema/);
 });
 
@@ -584,4 +585,28 @@ test('Caja distingue conector y estado del ticket y no abre el diálogo al guard
  assert.match(get('receipt-queue-status').textContent,/Enviado a Windows/);
  await get('ticket').find(n=>n.textContent==='Imprimir ticket').fire('click');
  assert.equal(manualHits,1);assert.equal(prints,0);
+});
+
+test('Tienda: efectivo es optativo; un extra no inicia pedido sin waffle y domicilio conserva folio',async()=>{
+ const folio=randomUUID(),extras={id:'item_prueba',name:'Chispas',title:'Chispas',cents:1300,kind:'topping'};
+ let request;
+ const p=await pilotPage('store','',(path,options)=>{
+  if(path==='/api/catalog')return {catalog:[{...catalog[0],kind:'waffle'},extras],stripe:false,webCash:true,deliveryFee:4000};
+  if(path==='/api/checkout'){request=JSON.parse(options.body);return {folio,total:14800,payment:'cash',checkoutStatus:'cash_due'};}
+  if(path==='/api/status/'+folio)return {folio,total:14800,payment:'cash',checkoutStatus:'cash_due',fulfillment:'delivery',fulfillmentStatus:'received'};
+  throw Error('Solicitud inesperada');
+ });
+ assert.equal(p.get('payment-choice').hidden,false);
+ const cards=p.get('products').children;
+ await cards[1].find(n=>n.textContent==='Agregar al carrito').fire('click');
+ assert.equal(p.get('checkout').disabled,true);
+ await cards[0].find(n=>n.textContent==='Agregar al carrito').fire('click');
+ p.get('mode').value='delivery';p.get('customer').value='QA';p.get('address').value='Dirección ficticia';
+ await p.get('order').fire('input');
+ assert.match(p.get('totals').text().join(' '),/Total \$148\.00/);
+ await p.get('order').fire('submit');
+ assert.equal(request.paymentMethod,'cash');assert.equal(request.mode,'delivery');
+ assert.equal(request.expectedUnits.item_prueba,1300);
+ assert.match(p.get('web-message').textContent,/Efectivo por cobrar.*Folio/);
+ assert.equal(p.location.destination,undefined);
 });
