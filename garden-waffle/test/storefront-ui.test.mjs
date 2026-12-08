@@ -2,6 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {runInNewContext} from 'node:vm';
+import {webcrypto} from 'node:crypto';
 import {catalog} from '../domain.mjs';
 
 class Element {
@@ -14,7 +15,7 @@ class Element {
  focus(){}
  fire(name){return this.handlers.get(name)?.({currentTarget:this,preventDefault(){}});}
 }
-async function mount({failOnce=false,persisted=null}={}){
+async function mount({failOnce=false,checkoutOffline=false,persisted=null}={}){
  const [html,script]=await Promise.all(['index.html','app.mjs'].map(p=>readFile(new URL('../public/'+p,import.meta.url),'utf8')));
  const nodes=new Map([...html.matchAll(/<(\w+)[^<>]*?\bid="([^"]+)"/g)].map(([,tag,id])=>[id,new Element(tag)]));
  const get=id=>nodes.get(id);
@@ -22,8 +23,10 @@ async function mount({failOnce=false,persisted=null}={}){
  const calls=[];let saved=persisted;
  await runInNewContext('(async()=>{"use strict";\n'+script+'\n})()',{
   document:{body:{dataset:{page:'store'}},getElementById:get,createElement:tag=>new Element(tag)},
-  window:{addEventListener(){}},location:{search:''},URL,URLSearchParams,sessionStorage:{getItem:()=>saved,setItem:(_key,value)=>{saved=value;}},
-  fetch:async(path,options)=>{calls.push([path,options.method]);assert.equal(path,'/api/catalog');
+  window:{addEventListener(){}},location:{search:''},URL,URLSearchParams,TextEncoder,crypto:webcrypto,sessionStorage:{getItem:()=>saved,setItem:(_key,value)=>{saved=value;}},
+  fetch:async(path,options)=>{calls.push([path,options.method]);
+   if(checkoutOffline&&path==='/api/checkout')throw new TypeError('Failed to fetch');
+   assert.equal(path,'/api/catalog');
    if(failOnce&&calls.length===1)throw new TypeError('Network error');
    return {ok:true,json:async()=>({catalog,stripe:true,ordersOpen:true,deliveryFee:4000})};}
  });
@@ -65,4 +68,15 @@ test('El menú permite reintentar una carga fallida sin borrar el carrito ni ini
  assert.equal(get('mode').value,'delivery');
  assert.equal(get('totals').children.at(-1).children[1].textContent,'$135.00');
  assert.deepEqual(calls,[['/api/catalog','GET'],['/api/catalog','GET']]);
+});
+
+test('Si se pierde la conexión al pedir, explica cómo reintentar y conserva el carrito',async()=>{
+ const {get,calls}=await mount({checkoutOffline:true});
+ await get('products').children[0].children.find(e=>e.tag==='button').fire('click');
+ get('customer').value='Cliente QA';
+ await get('order').fire('submit');
+ assert.match(get('web-message').textContent,/reintenta con los mismos datos/);
+ assert.equal(get('totals').children.at(-1).children[1].textContent,'$95.00');
+ assert.equal(get('checkout').disabled,false);
+ assert.equal(calls.filter(([p])=>p==='/api/checkout').length,1);
 });

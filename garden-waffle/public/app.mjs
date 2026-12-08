@@ -3,7 +3,7 @@ const money=v=>new Intl.NumberFormat('es-MX',{style:'currency',currency:'MXN'}).
 const el=(tag,text,cls)=>{const e=document.createElement(tag);if(text)e.textContent=text;if(cls)e.className=cls;return e};
 async function api(path,{body}={}){
  const headers=body?{'Content-Type':'application/json'}:{};
- const res=await fetch(path,{credentials:'same-origin',method:body?'POST':'GET',headers,...(body?{body:JSON.stringify(body)}:{})});
+ const res=await fetch(path,{credentials:'same-origin',method:body?'POST':'GET',headers,...(body?{body:JSON.stringify(body)}:{})}).catch(cause=>{throw Object.assign(new Error('No se pudo conectar.'),{cause,network:true});});
  const data=await res.json();
  if(!res.ok)throw Object.assign(new Error(data.error??'No se completó la solicitud.'),{status:res.status,code:data.code,folio:data.folio});
  return data;
@@ -286,7 +286,7 @@ $('order').addEventListener('submit',async e=>{
   if(payload.paymentMethod==='cash'){window.history?.replaceState(null,'','/?pedido='+encodeURIComponent(data.folio));await checkReturnedPayment(data.folio);return;}
   location.assign(data.url);
  }catch(error){
-  msg.textContent=error.message;
+  msg.textContent=error.network?'Se perdió la conexión antes de confirmar el estado del pedido. Tu carrito se conserva. Cuando vuelva la conexión, reintenta con los mismos datos.':error.message;
   if(error.code==='store_closed')ordersOpen=false;
   if(['inventory_unavailable','menu_price_changed'].includes(error.code)){
    cartNeedsRefresh=true;
