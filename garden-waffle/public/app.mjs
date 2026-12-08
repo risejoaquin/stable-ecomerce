@@ -522,6 +522,20 @@ async function startOperators() {
  }
  function isInventoryHold(order){return order.inventoryStatus==='hold'&&!['full','pending'].includes(order.refundStatus);}
  function comandaRows(order){return [el('h3','Garden Waffle'),el('p','COMANDA SIMULADA · NO PREPARAR'),el('p','Folio: '+short(order.folio)),el('p',order.fulfillment==='delivery'?'ENTREGA A DOMICILIO':'RECOGER'),...(order.details?.lines??[]).map(l=>row(l.name,'× '+l.quantity))];}
+ const kitchenPrintLabels={queued:'Comanda pendiente de enviar',sending:'Enviando a la impresora',spooled:'Enviada a Windows. Verifica el papel.',review:'Revisa la impresora antes de reimprimir',manual:'Impresión manual seleccionada'};
+ async function printKitchenManual(order,message){
+  if(order.printStatus==='sending'){message.textContent='La comanda se está enviando. Espera a ver el resultado.';return;}
+  if(order.source==='web'){
+   const epoch=version;
+   let result;
+   try{result=await api('/api/operators/orders/'+encodeURIComponent(order.folio)+'/print-manual',{body:{}});}
+   catch(error){handle(error,message,epoch);return;}
+   if(epoch!==version)return;
+   const previous=result.printStatus??order.printStatus;
+   if(['spooled','review','manual'].includes(previous)&&!window.confirm('Revisa si la comanda ya salió. ¿Quieres imprimir una copia?'))return;
+  }
+  printThermal(comandaRows(order),message);
+ }
  function renderKitchen(){
   const list=$('kitchen-list');list.replaceChildren();
   const groups=new Map([
@@ -551,7 +565,8 @@ async function startOperators() {
     for(const line of parts)card.append(el('p',line.quantity+' × '+line.name));
     if(next){const advance=button(next==='preparing'?'Empezar a preparar':actions[next],()=>updateFulfillment(o,next,advance));advance.disabled=fulfillmentLocks.has(o.folio);card.append(advance);}
     if(held){const retry=button('Reintentar descuento de inventario',()=>retryStock(o,retry));retry.disabled=fulfillmentLocks.has(o.folio);card.append(retry);}
-    if(next&&quantity){const print=button('Imprimir comanda',()=>printThermal(comandaRows(o),kitchenMessage));print.className='outline';card.append(print);}
+    if(o.printStatus&&kitchenPrintLabels[o.printStatus])card.append(el('p',kitchenPrintLabels[o.printStatus],'stock-state'));
+    if(next&&quantity){const print=button('Imprimir comanda',()=>printKitchenManual(o,kitchenMessage));print.className='outline';print.disabled=o.printStatus==='sending';card.append(print);}
     const detail=button('Ver en pedidos',()=>{switchView('crm');for(const id of ['crm-search','crm-source','crm-pay','crm-stage'])$(id).value='';selected=o.folio;renderOrders();ol.focus();});
     detail.className='text-action';card.append(detail);
     grid.append(card);
@@ -644,7 +659,7 @@ async function startOperators() {
   if(details.delivery)ol.append(row('Envío',money(details.delivery)));
   ol.append(row('Total',money(order.total)));
   if(order.source==='pos')ol.append(button('Ver ticket de esta venta',()=>{switchView('pos');showTicket(order,{reprint:true});$('ticket').tabIndex=-1;$('ticket').focus();}));
-  else if(nextStage(order)&&details.lines?.length)ol.append(button('Imprimir comanda de cocina',()=>printThermal(comandaRows(order),crmMessage)));
+  else if(nextStage(order)&&details.lines?.length)ol.append(button('Imprimir comanda de cocina',()=>printKitchenManual(order,crmMessage)));
   if(order.source==='web'&&Number.isSafeInteger(order.refundedCents)) {
    ol.append(row('Monto reembolsado',money(order.refundedCents)));
    if(Number.isSafeInteger(order.refundableCents))ol.append(row('Disponible para reembolso',money(order.refundableCents)));

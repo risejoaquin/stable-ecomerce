@@ -38,16 +38,23 @@ function googlePickupEmbed(value){
   return u.origin==='https://www.google.com'&&u.pathname==='/maps/embed'&&!u.username&&!u.password&&!u.hash&&u.searchParams.has('pb')&&[...u.searchParams.keys()].every(k=>k==='pb')?u.href:'';
  }catch{return '';}
 }
-export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site='',pickupAddress='',pickupMapEmbed='',fetcher=fetch,zernio={},cashNow=Date.now}){
+export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site='',pickupAddress='',pickupMapEmbed='',fetcher=fetch,zernio={},cashNow=Date.now,printToken='',printNow=Date.now}){
  const mapEmbed=pickupAddress.trim()?googlePickupEmbed(pickupMapEmbed):'';
  const canStripe=/^(?:sk|rk)_test_/.test(stripeKey)&&/^whsec_/.test(webhookSecret)&&/^https:\/\/[^/]+$/.test(site);
  const igReady=isZernioPilotReady(zernio);
  const auth=makeOperatorAuth({operatorKey,site});
  const attempts=new Map();
+ const printOn=/^[a-f\d]{64}$/i.test(printToken);
  const checkOps=req=>auth.check(req);
  const refunds=makeStripeRefunds({db,stripeKey,fetcher});
  const stockStatus=o=>{const status=db.inventory.state(o.request_id);return status==='open'?'untracked':status;};
- const staffOrder=o=>({...publicOrder(o),inventoryStatus:stockStatus(o),fulfillmentUpdatedAt:o.fulfillment_changed??null,details:o.details,...refunds.summary(o)});
+ const printable=id=>{
+  const o=db.get(id);
+  return !!o&&o.source==='web'&&o.payment==='paid'&&operationalStatus(o)==='received'
+   &&stockStatus(o)!=='hold'&&!['full','pending'].includes(refunds.summary(o).refundStatus);
+ };
+ const printIfReady=id=>{if(printOn&&printable(id))db.print.enqueue(id,printNow());};
+ const staffOrder=o=>({...publicOrder(o),inventoryStatus:stockStatus(o),fulfillmentUpdatedAt:o.fulfillment_changed??null,printStatus:db.print.state(o.request_id,printNow()),details:o.details,...refunds.summary(o)});
  function orderView(o){
   const result=publicOrder(o);
   if(o.source==='web'&&o.payment==='paid'){
@@ -70,7 +77,7 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
   if(state==='paid'){
    db.zTransaction(()=>{const paidNow=db.pay(o.request_id,s.id,s.amount_total);
      refunds.notePaid(o,s.payment_intent);
-     if(paidNow)db.inventory.settle(db.get(o.request_id));});
+     if(paidNow){db.inventory.settle(db.get(o.request_id));printIfReady(o.request_id);}});
   }else if(o.payment!=='paid')db.checkoutStage(o.request_id,state);
  }
  async function stripeCheckoutRequest(path,init={}){
@@ -118,6 +125,25 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
   try{
    const p=new URL(req.url,'http://localhost').pathname,m=req.method;
    if(p.startsWith('/api/operators/')&&await auth.route({req,res,p,m,respond,jsonBody}))return;
+   if(m==='POST'&&['/api/print/claim','/api/print/finish'].includes(p)){
+    if(!printOn)throw err(503,'Impresión automática no habilitada.');
+    if(!same(req.headers.authorization,'Bearer '+printToken))throw err(401,'Acceso de impresora no autorizado.');
+    if(p.endsWith('/claim'))return respond(200,{job:db.zTransaction(()=>db.print.claim(printNow(),printable))});
+    if(!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type']??''))throw err(415,'Se espera JSON.');
+    const {body}=await jsonBody(req,512);
+    if(typeof body?.folio!=='string'||typeof body?.lease!=='string'||!['spooled','review'].includes(body?.result))throw err(400,'Confirmación inválida.');
+    if(!db.zTransaction(()=>db.print.finish(body.folio,body.lease,body.result,printNow())))throw err(409,'Este envío ya no está activo.');
+    return respond(200,{ok:true});
+   }
+   const manualPrint=p.match(/^\/api\/operators\/orders\/([a-f\d-]{36})\/print-manual$/i);
+   if(m==='POST'&&manualPrint){
+    checkOps(req);
+    const o=db.folio(manualPrint[1]);
+    if(!o)throw err(404,'Pedido no localizado.');
+    const reservation=db.zTransaction(()=>db.print.reserveManual(o.request_id,printNow()));
+    if(reservation.blocked)throw err(409,'El conector ya tomó esta comanda. Revisa el estado antes de imprimir una copia.');
+    return respond(200,{ok:true,printStatus:reservation.state});
+   }
    if(m==='GET'&&p==='/healthz')return respond(db.ok()?200:503,{ok:db.ok()});
    if(m==='GET'&&p==='/api/catalog')return respond(200,{catalog:db.catalog().map(({revision,...p})=>p),stripe:canStripe,ordersOpen:db.ordersOpen(),demo:true,pickupAddress:clean(pickupAddress,170),...(mapEmbed?{pickupMapEmbed:mapEmbed}:{})});
    if(m==='GET'&&p==='/api/operators/menu'){checkOps(req);return respond(200,{catalog:db.catalog()});}
@@ -176,6 +202,7 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
       if(['full','pending'].includes(refunds.summary(o).refundStatus))throw err(409,'Este pedido está retenido por un reembolso.');
       db.inventory.settle(o);
       if(stockStatus(o)==='hold')throw err(409,'Faltan ingredientes. Registra la entrada y vuelve a intentar.',{code:'inventory_unavailable'});
+      printIfReady(o.request_id);
       return {order:staffOrder(o)};
      }
      if(recipeRoute)db.inventory.setRecipe(recipeRoute[1],body);
@@ -301,7 +328,7 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  const db=openStore(process.env.GW_DB_PATH||'./data/garden.sqlite');
- const app=makeServer({db,operatorKey:process.env.GW_OPERATOR_KEY,stripeKey:process.env.GW_STRIPE_TEST_KEY,webhookSecret:process.env.GW_STRIPE_WEBHOOK_SECRET,site:process.env.GW_PUBLIC_URL,pickupAddress:process.env.GW_PICKUP_ADDRESS,pickupMapEmbed:process.env.GW_PICKUP_MAP_EMBED_URL,zernio:{secret:process.env.GW_ZERNIO_WEBHOOK_SECRET,apiKey:process.env.GW_ZERNIO_API_KEY,accountId:process.env.GW_ZERNIO_ACCOUNT_ID,profileId:process.env.GW_ZERNIO_PROFILE_ID,allowedSender:process.env.GW_ZERNIO_TEST_SENDER_ID}});
+ const app=makeServer({db,operatorKey:process.env.GW_OPERATOR_KEY,stripeKey:process.env.GW_STRIPE_TEST_KEY,webhookSecret:process.env.GW_STRIPE_WEBHOOK_SECRET,site:process.env.GW_PUBLIC_URL,pickupAddress:process.env.GW_PICKUP_ADDRESS,pickupMapEmbed:process.env.GW_PICKUP_MAP_EMBED_URL,printToken:process.env.GW_KITCHEN_PRINT_TOKEN,zernio:{secret:process.env.GW_ZERNIO_WEBHOOK_SECRET,apiKey:process.env.GW_ZERNIO_API_KEY,accountId:process.env.GW_ZERNIO_ACCOUNT_ID,profileId:process.env.GW_ZERNIO_PROFILE_ID,allowedSender:process.env.GW_ZERNIO_TEST_SENDER_ID}});
  app.listen(Number(process.env.PORT||3000),'0.0.0.0',()=>console.log('Garden Waffle listo'));
  process.once('SIGTERM',()=>app.close(()=>{db.close();process.exit(0);}));
 }

@@ -2,6 +2,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {dirname} from 'node:path';
 import {mkdirSync} from 'node:fs';
 import {catalog as baseCatalog} from './domain.mjs';
+import {kitchenPrintSchema,makeKitchenPrint} from './kitchen-print.mjs';
 import {inventorySchema,makeInventory} from './inventory.mjs';
 import {cashReconciliationSchema,makeCashRegister} from './cash-reconciliation.mjs';
 export function openStore(path){
@@ -17,6 +18,7 @@ export function openStore(path){
 
  );
  ${inventorySchema}
+ ${kitchenPrintSchema}
  ${cashReconciliationSchema}
  CREATE TABLE IF NOT EXISTS gw_menu_options(
   sku TEXT PRIMARY KEY, cents INTEGER NOT NULL CHECK(cents BETWEEN 1 AND 1000000),
@@ -64,7 +66,7 @@ export function openStore(path){
   return {...p,cents:row?.cents??p.cents,paused,available:paused?0:stock,revision:row?.revision??0};
  });
  return {
-  inventory,catalog,cashRegister:makeCashRegister(db),
+  inventory,catalog,print:makeKitchenPrint(db),cashRegister:makeCashRegister(db),
   saveMenu(id,input){
    const current=catalog().find(p=>p.id===id);
    if(!current)return null;

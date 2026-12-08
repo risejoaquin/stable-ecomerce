@@ -1,0 +1,71 @@
+import {randomUUID} from 'node:crypto';
+
+export const kitchenPrintSchema = `
+ CREATE TABLE IF NOT EXISTS gw_kitchen_print_jobs(
+  order_id TEXT PRIMARY KEY REFERENCES gw_orders(request_id),
+  state TEXT NOT NULL CHECK(state IN ('queued','sending','spooled','review','manual')),
+  created INTEGER NOT NULL,
+  lease TEXT, deadline INTEGER
+ );
+ CREATE INDEX IF NOT EXISTS gw_kitchen_print_pending ON gw_kitchen_print_jobs(state,created);
+`;
+const leaseMs=120_000;
+const freshMs=30*60_000;
+const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+
+function display(value,max=120){
+ return String(value??'').replace(/[\p{Cc}\p{Cf}]/gu,' ').replace(/\s+/g,' ').trim().slice(0,max);
+}
+
+export function makeKitchenPrint(db){
+ const orderStatus=db.prepare('SELECT state,created,deadline FROM gw_kitchen_print_jobs WHERE order_id=?');
+ const readState=(id,now)=>{
+  const row=orderStatus.get(id);
+  if(!row)return null;
+  if(row.state==='queued'&&row.created<=now-freshMs||row.state==='sending'&&row.deadline<=now)return 'review';
+  return row.state;
+ };
+ const mark=db.prepare('UPDATE gw_kitchen_print_jobs SET state=? WHERE order_id=?');
+ return {
+  enqueue(id,now){db.prepare("INSERT OR IGNORE INTO gw_kitchen_print_jobs(order_id,state,created) VALUES(?,'queued',?)").run(id,now);},
+  state:readState,
+  reserveManual(id,now){
+   const state=readState(id,now);
+   if(state==='sending')return {blocked:true,state};
+   if(state==='queued'||state==='review')mark.run('manual',id);
+   return {blocked:false,state};
+  },
+  claim(now,eligible){
+   db.prepare(`UPDATE gw_kitchen_print_jobs SET state='review'
+    WHERE (state='sending' AND deadline<=?) OR (state='queued' AND created<=?)`).run(now,now-freshMs);
+   const next=db.prepare(`SELECT j.order_id,o.folio,o.fulfillment,o.payload
+    FROM gw_kitchen_print_jobs j JOIN gw_orders o ON o.request_id=j.order_id
+    WHERE j.state='queued' ORDER BY j.created,j.rowid LIMIT 50`).all();
+   for(const row of next){
+    const lease=randomUUID();
+    if(!eligible(row.order_id)){mark.run('review',row.order_id);continue;}
+    const data=JSON.parse(row.payload);
+    db.prepare("UPDATE gw_kitchen_print_jobs SET state='sending',lease=?,deadline=? WHERE order_id=?").run(lease,now+leaseMs,row.order_id);
+    return {folio:row.folio,lease,lines:[
+     'Garden Waffles','COMANDA SIMULADA','NO PREPARAR','Folio: '+row.folio.slice(0,8).toUpperCase(),
+     row.fulfillment==='delivery'?'ENTREGA A DOMICILIO':'RECOGER',
+     ...data.lines.map(l=>l.quantity+' x '+display(l.name))
+    ]};
+   }
+   return null;
+  },
+  finish(folio,lease,result,now){
+   if(!uuid.test(folio)||!uuid.test(lease)||!['spooled','review'].includes(result))return false;
+   const row=db.prepare(`SELECT j.* FROM gw_kitchen_print_jobs j JOIN gw_orders o ON o.request_id=j.order_id
+    WHERE o.folio=? AND j.lease=?`).get(folio,lease);
+   if(!row)return false;
+   if(row.state===result)return true;
+   // A late spooler response after a manual fallback cannot overwrite that decision.
+   if((row.state==='sending'||row.state==='review')&&result==='spooled'){
+    mark.run('spooled',row.order_id);return true;
+   }
+   if(row.state==='sending'){mark.run(row.deadline<=now?'review':result,row.order_id);return true;}
+   return false;
+  }
+ };
+}

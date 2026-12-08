@@ -49,3 +49,6 @@ El ticket imprime solo su contenido en un ancho útil de 42 mm para papel POS-58
 - Cocina muestra pedidos pagados por preparar, para recoger o en reparto; la comanda térmica requiere el diálogo del navegador. La impresión automática y el resultado en papel siguen siendo verificaciones separadas.
 - En **Caja → Menú** cambia el precio en MXN o marca un waffle como agotado manualmente. Una receta sin insumos sigue agotada aunque se quite la pausa manual. El cambio no modifica ventas previas ni sesiones de Stripe ya iniciadas. Si un cliente confirma con un precio anterior, la web actualiza el carrito y solicita otra confirmación; Instagram indica cómo volver a cotizar.
 - En **Caja → Corte de caja**, abre un turno con el fondo físico inicial. El esperado suma exclusivamente ventas de mostrador cobradas en efectivo y registradas después de abrir; no incorpora Stripe, Instagram ni ventas anteriores sin turno. Introduce el efectivo contado y guarda la nota si hay una diferencia. Si entra una venta antes del cierre, refresca el esperado y revisa la diferencia antes de confirmar. Los cierres ya registrados aparecen en el historial y no se sobrescriben.
+
+### Comandera automática por USB en Windows
+Consulta [Comandera automática en Windows](docs/COMANDERA_WINDOWS.md). La impresión manual de Caja no requiere esa configuración.
