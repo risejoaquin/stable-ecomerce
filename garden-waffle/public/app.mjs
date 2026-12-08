@@ -674,9 +674,9 @@ async function startOperators() {
   return [...posCart].reduce((sum,[id,n])=>sum+(posRetry?.expectedUnits[id]??products.find(x=>x.id===id)?.cents??0)*n,0);
  }
  function renderQuickSale(locked){
-  const quick=$('pos-quick'),live=new Set(products.map(p=>p.id));let changed=false;
+  const quick=$('pos-quick'),sellable=products.filter(p=>!p.hidden),live=new Set(sellable.map(p=>p.id));let changed=false;
   for(const id of quickButtons.keys())if(!live.has(id)){quickButtons.delete(id);changed=true;}
-  for(const p of products){
+  for(const p of sellable){
    let entry=quickButtons.get(p.id);
    if(!entry){
     const control=button('',()=>changePosQty(p.id,1)),name=el('strong'),meta=el('span');
@@ -688,7 +688,7 @@ async function startOperators() {
    entry.control.setAttribute('aria-label','Agregar una pieza de '+p.name);
    entry.control.disabled=locked||qty>=limit;
   }
-  if(changed)quick.replaceChildren(...products.map(p=>quickButtons.get(p.id).control));
+  if(changed)quick.replaceChildren(...sellable.map(p=>quickButtons.get(p.id).control));
  }
  function renderSale(){
   const lines=$('pos-lines'),total=saleTotal(),received=posRetry?.cash??cents(cash.value),locked=savePending||!!posRetry;lines.replaceChildren();

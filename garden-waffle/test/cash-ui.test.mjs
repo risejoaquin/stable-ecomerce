@@ -150,3 +150,17 @@ test('Una consulta posterior puede recuperar un corte guardado aunque la respues
  assert.match(ui.get('cash-register-message').textContent,/El turno ya aparece actualizado/);
  assert.equal(ui.get('cash-active').hidden,true);assert.equal(posts,1);
 });
+
+test('Un producto oculto se conserva para edición pero desaparece de venta rápida en Caja',async()=>{
+ const ui=await setup(path=>{
+  if(path==='/api/operators/menu')return {catalog:catalog.map(p=>({...p,hidden:p.id==='fresa'}))};
+  if(path==='/api/operators/printing')return {connection:'offline'};
+  throw Error('Ruta inesperada: '+path);
+ });
+ const hasFresa=()=>ui.get('pos-quick').children.some(b=>b['aria-label']==='Agregar una pieza de Fresa y crema');
+ assert.equal(hasFresa(),true);
+ await ui.get('view-menu').fire('click');await turn();
+ await ui.get('view-pos').fire('click');await turn();
+ assert.equal(hasFresa(),false);
+ assert.equal(ui.get('operator-menu-list').children.length,catalog.length);
+});
