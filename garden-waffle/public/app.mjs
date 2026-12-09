@@ -824,7 +824,6 @@ async function startOperators() {
    if(review.reviewedAt)box.append(row('Fecha de revisión',date(review.reviewedAt)));
    ol.append(box);return;
   }
-  if(review.adminPrintStatus)box.append(row('Ticket de Caja · NO PREPARAR',kitchenPrintLabels[review.adminPrintStatus]??'Pendiente de verificar'));
   if(review.notReflectedAt)box.append(row('Último aviso · no se ha reflejado',date(review.notReflectedAt)));
   const hint=el('p',review.status==='rejected'
    ?'No se confirmó el pago. Pedido retenido; espera un comprobante nuevo.'
@@ -881,7 +880,7 @@ async function startOperators() {
    if(internalNote)body.note=internalNote;
    const fingerprint=JSON.stringify(body),existing=transferIntents.get(contentKey);
    if(existing&&existing.fingerprint!==fingerprint){feedback.textContent='No cambies una decisión sin confirmar. Reintenta con los mismos datos o vuelve a cargar el pedido.';return;}
-   if(!window.confirm(decision==='approve'?'¿Confirmas que verificaste en banca el abono real y coincide con este pedido?':'¿Avisar que no se ha reflejado la transferencia y dejar pendiente el pedido?'))return;
+   if(!window.confirm(decision==='approve'?'¿Confirmas que verificaste en banca el abono real y coincide con este pedido?':'¿Avisar que el abono no se ha reflejado, pedir otro comprobante y mantener el pedido pendiente?'))return;
    const intent=existing??{fingerprint,body:{...body,requestId:crypto.randomUUID()}};
    transferIntents.set(contentKey,intent);transferLocks.set(contentKey,intent);setBusy(true);feedback.textContent='Guardando revisión…';
    try{

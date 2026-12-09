@@ -744,7 +744,7 @@ test('Transferencia de Instagram: retiene cocina e impresión y solo aprueba abo
 
 test('Transferencia IG: sin imagen, registra no reflejada y luego confirma sin liberar anticipadamente',async()=>{
  const folio='59e4c476-1100-4000-8888-0123456789ab';
- let order={folio,total:9500,source:'instagram',payment:'unpaid',paymentMethod:'transfer',fulfillment:'pickup',fulfillmentStatus:'awaiting_payment',created:'2026-12-07T08:00:00Z',details:{lines:[]},transferReview:{status:'pendingReview',hasReceipt:false,adminPrintStatus:'spooled'}};
+ let order={folio,total:9500,source:'instagram',payment:'unpaid',paymentMethod:'transfer',fulfillment:'pickup',fulfillmentStatus:'awaiting_payment',created:'2026-12-07T08:00:00Z',details:{lines:[]},transferReview:{status:'pendingReview',hasReceipt:false}};
  const calls=[];
  const page=await pilotPage('pos','',(path,args)=>{
   if(path==='/api/catalog')return {catalog};
@@ -760,7 +760,6 @@ test('Transferencia IG: sin imagen, registra no reflejada y luego confirma sin l
  const detail=page.get('order-detail'),find=text=>detail.find(n=>n.textContent===text);
  await page.get('orders').find(n=>n.textContent==='Ver pedido').fire('click');
  assert.equal(find('Mostrar comprobante'),undefined);
- assert.match(detail.text().join(' '),/Ticket de Caja · NO PREPARAR/);
  assert.equal(find('Confirmar transferencia').disabled,true);
  await find('No se ha reflejado').fire('click');
  assert.equal(calls[0].decision,'not_reflected');assert.equal(calls[0].receiptVersion,null);
