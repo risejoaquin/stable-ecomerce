@@ -708,3 +708,69 @@ test('Instagram: separa efectivo por cobrar de histórico impago y reserva la co
  assert.deepEqual(requests,['POST','POST']);
  assert.match(printed[0],/COMANDA PRUEBA · INSTAGRAM · NO PREPARAR/);
 });
+
+test('Transferencia de Instagram: retiene cocina e impresión y solo aprueba abono bancario cotejado',async()=>{
+ const folio='59e4c476-1100-4000-8888-0123456789ab',pending={folio,total:9500,source:'instagram',payment:'paid',paymentMethod:'transfer',fulfillment:'pickup',fulfillmentStatus:'received',inventoryStatus:'hold',created:'2026-12-07T08:00:00Z',details:{lines:[{name:'Fresa',quantity:1,unit:9500}]},transferReview:{status:'pendingReview',hasReceipt:true,receiptVersion:'private-version-a'}};
+ const decisions=[];let fail=true,order=pending;
+ const page=await pilotPage('pos','',(path,args)=>{
+  if(path==='/api/catalog')return {catalog};
+  if(path==='/api/operators/orders')return {orders:[order]};
+  if(path.endsWith('/transfer-review')){
+   const body=JSON.parse(args.body);decisions.push(body);
+   if(fail){fail=false;return {httpError:502};}
+   order={...order,inventoryStatus:'deducted',transferReview:{status:'approved',hasReceipt:true}};
+   return {order};
+  }
+  return {authenticated:true};
+ },{window:{confirm:()=>true}});
+ const detail=page.get('order-detail'),find=text=>detail.find(n=>n.textContent===text);
+ await page.get('orders').find(n=>n.textContent==='Ver pedido').fire('click');
+ assert.match(detail.text().join(' '),/confirma el abono real/i);
+ assert.equal(find('Marcar en preparación'),undefined);assert.equal(find('Imprimir comanda de cocina'),undefined);
+ assert.equal(find('Reintentar descuento de inventario'),undefined);
+ assert.equal(detail.find(n=>n.tagName==='img'),undefined);
+ await find('Mostrar comprobante').fire('click');
+ assert.equal(detail.find(n=>n.tagName==='img').src,'/api/operators/orders/'+folio+'/transfer-receipt?version=private-version-a');
+ await find('Confirmar transferencia').fire('click');assert.equal(decisions.length,0);
+ detail.find(n=>n.placeholder==='0.00').value='95.00';await find('Confirmar transferencia').fire('click');assert.equal(decisions.length,0);
+ detail.find(n=>n.placeholder==='Referencia del abono').value='MOVIMIENTO-SINTETICO-001';
+ await find('Confirmar transferencia').fire('click');assert.equal(decisions.length,1);
+ await find('Confirmar transferencia').fire('click');assert.equal(decisions.length,2);
+ assert.deepEqual(decisions[0],decisions[1]);assert.equal(decisions[0].creditedAmountCents,9500);
+ assert.equal(decisions[0].receiptVersion,'private-version-a');
+ assert.ok(find('Marcar en preparación'));assert.ok(find('Imprimir comanda de cocina'));
+});
+
+
+test('Transferencia IG: sin imagen, registra no reflejada y luego confirma sin liberar anticipadamente',async()=>{
+ const folio='59e4c476-1100-4000-8888-0123456789ab';
+ let order={folio,total:9500,source:'instagram',payment:'unpaid',paymentMethod:'transfer',fulfillment:'pickup',fulfillmentStatus:'awaiting_payment',created:'2026-12-07T08:00:00Z',details:{lines:[]},transferReview:{status:'pendingReview',hasReceipt:false}};
+ const calls=[];
+ const page=await pilotPage('pos','',(path,args)=>{
+  if(path==='/api/catalog')return {catalog};
+  if(path==='/api/operators/orders')return {orders:[order]};
+  if(path.endsWith('/transfer-review')){
+   const body=JSON.parse(args.body);calls.push(body);
+   if(body.decision==='not_reflected')order={...order,transferReview:{...order.transferReview,notReflectedAt:'2026-12-07T08:10:00Z'}};
+   else order={...order,payment:'paid',fulfillmentStatus:'received',transferReview:{...order.transferReview,status:'approved'}};
+   return {order};
+  }
+  return {authenticated:true};
+ },{window:{confirm:()=>true}});
+ const detail=page.get('order-detail'),find=text=>detail.find(n=>n.textContent===text);
+ await page.get('orders').find(n=>n.textContent==='Ver pedido').fire('click');
+ assert.equal(find('Mostrar comprobante'),undefined);
+ assert.equal(find('Confirmar transferencia').disabled,true);
+ await find('No se ha reflejado').fire('click');
+ assert.equal(calls[0].decision,'not_reflected');assert.equal(calls[0].receiptVersion,null);
+ assert.match(detail.text().join(' '),/Último aviso · no se ha reflejado/);
+ assert.equal(find('Marcar en preparación'),undefined);
+ assert.equal(find('Imprimir comanda de cocina'),undefined);
+ const amount=detail.find(n=>n.placeholder==='0.00'),ref=detail.find(n=>n.placeholder==='Referencia del abono');
+ amount.value='95';await amount.fire('input');
+ ref.value='MOVIMIENTO-SINTETICO-SIN-FOTO';await ref.fire('input');
+ assert.equal(find('Confirmar transferencia').disabled,false);
+ await find('Confirmar transferencia').fire('click');
+ assert.equal(calls[1].decision,'approve');assert.equal(calls[1].receiptVersion,null);
+ assert.ok(find('Marcar en preparación'));
+});

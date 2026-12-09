@@ -1,4 +1,4 @@
-import {catalog,validRequestId} from './domain.mjs';
+import {catalog,validRequestId,confirmedTransfer} from './domain.mjs';
 
 export const inventorySchema=`
  CREATE TABLE IF NOT EXISTS gw_inventory_ingredients(
@@ -110,7 +110,7 @@ export function makeInventory(db,products=()=>catalog){
  function settle(order){
   const plan=planById.get(order.request_id);
   if(!plan||plan.state==='deducted')return;
-  if(!(order.source==='web'&&['paid','cash'].includes(order.payment)||['pos','whatsapp','instagram'].includes(order.source)&&order.payment==='cash'))return;
+  if(!(order.source==='web'&&['paid','cash'].includes(order.payment)||['pos','whatsapp','instagram'].includes(order.source)&&order.payment==='cash'||confirmedTransfer(order)))return;
   const parts=JSON.parse(plan.requirements);
   if(shortages(parts).length){
    // A paid order remains paid, but the whole stock deduction waits for operator review.
@@ -136,3 +136,4 @@ export function makeInventory(db,products=()=>catalog){
  }
  return {setupIngredient,setMinimum,lowStock,movement,setRecipe,availability,canCapture,capture,settle,state,dto};
 }
+

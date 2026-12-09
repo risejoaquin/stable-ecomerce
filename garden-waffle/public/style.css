@@ -202,3 +202,10 @@ body[data-page="pos"] .operator{font-variant-numeric:tabular-nums}
 @media(max-width:500px){#order-detail{width:calc(100% - 1rem);max-height:calc(100dvh - 1rem)}.order-summary{column-gap:.45rem}.order-summary button{padding:.6rem .5rem;white-space:nowrap}}
 
 .footer-social a{text-decoration:underline;text-underline-offset:3px}.footer-social a:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+
+.transfer-review{margin-top:1rem;padding:1rem;border:1px solid currentColor;border-radius:.7rem;display:grid;gap:.75rem}
+.transfer-review h4,.transfer-review p{margin:0}
+.transfer-review label{display:grid;gap:.3rem}
+.transfer-review input{width:100%;min-width:0}
+.transfer-actions{display:flex;flex-wrap:wrap;gap:.5rem}
+.transfer-receipt{display:block;max-inline-size:100%;max-block-size:60vh;object-fit:contain}

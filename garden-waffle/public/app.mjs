@@ -542,8 +542,11 @@ async function startOperators() {
   finally{shopBusy=false;shopToggle.disabled=false;}
  });
 
+ const transferLabels={needsReceipt:'Transferencia · requiere cotejo',pendingReview:'Transferencia · requiere cotejo',approved:'Transferencia verificada',rejected:'Transferencia rechazada'};
+ const isTransfer=o=>o.source==='instagram'&&(o.paymentMethod==='transfer'||o.transferReview!=null);
+ const transferHeld=o=>isTransfer(o)&&(o.transferReview?.status!=='approved'||o.payment!=='paid');
  const remoteCashOrder=o=>['web','whatsapp','instagram'].includes(o.source)&&o.payment==='cash'&&['cash_due','cash_received'].includes(o.checkoutStatus);
- const paymentLabel=o=>(o.source==='web'||remoteCashOrder(o))&&checkoutLabels[o.checkoutStatus]?checkoutLabels[o.checkoutStatus]:(payments[o.payment]??o.payment);
+ const paymentLabel=o=>isTransfer(o)?(transferLabels[o.transferReview?.status]??'Transferencia · en espera'):(o.source==='web'||remoteCashOrder(o))&&checkoutLabels[o.checkoutStatus]?checkoutLabels[o.checkoutStatus]:(payments[o.payment]??o.payment);
  const date=v=>new Date(v).toLocaleString('es-MX',{timeZone:'America/Hermosillo',dateStyle:'medium',timeStyle:'short'});
  const short=v=>v.slice(0,8).toUpperCase();
  function cents(raw) {
@@ -563,7 +566,7 @@ async function startOperators() {
    for(const id of ['stock-list','recipe-lines','movement-list','movement-ingredient','recipe-ingredient','recipe-product'])$(id).replaceChildren();
    for(const id of ['ingredient-name','movement-note','movement-quantity','recipe-quantity'])$(id).value='';
    $('recipe-availability').textContent='';$('recipe-quantity-label').textContent='Cantidad por pieza';inventoryMessage.textContent='';kitchenMessage.textContent='';switchView('pos');
-   $('key').value='';orders=[];selected=null;posCart.clear();posRetry=null;refundAttempts.clear();renderOrders();renderSale();
+   $('key').value='';orders=[];selected=null;posCart.clear();posRetry=null;refundAttempts.clear();transferIntents.clear();renderOrders();renderSale();
    $('ticket').hidden=true;$('ticket').replaceChildren();$('print-receipt').replaceChildren();$('print-receipt').hidden=true;$('print-status').textContent='';cash.value='';
    posMessage.textContent='';crmMessage.textContent='';
   }
@@ -606,12 +609,12 @@ async function startOperators() {
  });
  function operatorMessage(){return currentView==='kitchen'?kitchenMessage:crmMessage;}
  function nextStage(order){
-  if(!['paid','cash'].includes(order.payment)||['full','pending'].includes(order.refundStatus)||order.inventoryStatus==='hold')return null;
+  if(transferHeld(order)||!['paid','cash'].includes(order.payment)||['full','pending'].includes(order.refundStatus)||order.inventoryStatus==='hold')return null;
   const sequence=stages[order.fulfillment]??[],step=sequence.indexOf(order.fulfillmentStatus);
   return step>=0?sequence[step+1]??null:null;
  }
- function isInventoryHold(order){return order.inventoryStatus==='hold'&&!['full','pending'].includes(order.refundStatus);}
- function comandaRows(order){return [el('h3','Garden Waffle'),el('p',remoteCashOrder(order)&&['whatsapp','instagram'].includes(order.source)?'COMANDA PRUEBA · '+labels[order.source].toUpperCase()+' · NO PREPARAR · '+checkoutLabels[order.checkoutStatus]+' '+money(order.total):order.checkoutStatus==='cash_due'?'EFECTIVO POR COBRAR · '+money(order.total):order.checkoutStatus==='cash_received'?'EFECTIVO RECIBIDO':'COMANDA SIMULADA · NO PREPARAR'),el('p','Folio: '+short(order.folio)),el('p',order.fulfillment==='delivery'?'ENTREGA A DOMICILIO':'RECOGER'),...(order.details?.lines??[]).map(l=>row(l.name,'× '+l.quantity))];}
+ function isInventoryHold(order){return !transferHeld(order)&&order.inventoryStatus==='hold'&&!['full','pending'].includes(order.refundStatus);}
+ function comandaRows(order){return [el('h3','Garden Waffle'),el('p',remoteCashOrder(order)&&['whatsapp','instagram'].includes(order.source)?'COMANDA PRUEBA · '+labels[order.source].toUpperCase()+' · NO PREPARAR · '+checkoutLabels[order.checkoutStatus]+' '+money(order.total):order.checkoutStatus==='cash_due'?'EFECTIVO POR COBRAR · '+money(order.total):order.checkoutStatus==='cash_received'?'EFECTIVO RECIBIDO':isTransfer(order)?'TRANSFERENCIA VERIFICADA':'COMANDA SIMULADA · NO PREPARAR'),el('p','Folio: '+short(order.folio)),el('p',order.fulfillment==='delivery'?'ENTREGA A DOMICILIO':'RECOGER'),...(order.details?.lines??[]).map(l=>row(l.name,'× '+l.quantity))];}
  const kitchenPrintLabels={queued:'Ticket pendiente de enviar',sending:'Enviando a la impresora',spooled:'Enviado a Windows. Verifica el papel.',review:'Revisa la impresora antes de reimprimir',manual:'Impresión manual seleccionada'};
  function showPrintConnection(state){
   const messages={disabled:'Impresión automática desactivada. El botón Imprimir sigue disponible.',offline:'Conector de Windows sin conexión. Puedes imprimir manualmente.',connected:'Conector de Windows conectado.'};
@@ -652,8 +655,8 @@ async function startOperators() {
   void checkPrinter();
  }
  async function printOrderManual(order,rows,message){
-  if(order.source==='instagram'&&!remoteCashOrder(order))return;
-  if(['web','whatsapp'].includes(order.source)||order.source==='instagram'&&remoteCashOrder(order)||order.source==='pos'&&order.printStatus){
+  if(transferHeld(order)||order.source==='instagram'&&!remoteCashOrder(order)&&!isTransfer(order))return;
+  if(['web','whatsapp'].includes(order.source)||order.source==='instagram'&&(remoteCashOrder(order)||isTransfer(order))||order.source==='pos'&&order.printStatus){
    const epoch=version;
    let result;
    try{result=await api('/api/operators/orders/'+encodeURIComponent(order.folio)+'/print-manual',{body:{}});}
@@ -690,7 +693,7 @@ async function startOperators() {
     const parts=o.details?.lines??[];
     const quantity=parts.reduce((count,l)=>count+l.quantity,0);
     const card=el('article','','kitchen-card');
-    card.append(el('strong','Folio '+short(o.folio)),el('p',remoteCashOrder(o)?paymentLabel(o):o.payment==='cash'?'Pagado en efectivo':'Pagado en línea','kitchen-paid'),el('p',(labels[o.source]??'Otro canal')+' · '+(o.fulfillment==='delivery'?'Entrega':'Recoger')+' · '+quantity+' pz'),el('p',held?'Retenido. Faltan ingredientes.':fulfillmentLabels[o.fulfillmentStatus],'stock-state'));
+    card.append(el('strong','Folio '+short(o.folio)),el('p',remoteCashOrder(o)||isTransfer(o)?paymentLabel(o):o.payment==='cash'?'Pagado en efectivo':'Pagado en línea','kitchen-paid'),el('p',(labels[o.source]??'Otro canal')+' · '+(o.fulfillment==='delivery'?'Entrega':'Recoger')+' · '+quantity+' pz'),el('p',held?'Retenido. Faltan ingredientes.':fulfillmentLabels[o.fulfillmentStatus],'stock-state'));
     for(const line of parts)card.append(el('p',line.quantity+' × '+line.name));
     if(o.checkoutStatus==='cash_due'&&['ready_pickup','out_for_delivery'].includes(o.fulfillmentStatus))card.append(cashConfirmButton(o));
     if(next){const advance=button(next==='preparing'?'Empezar a preparar':actions[next],()=>updateFulfillment(o,next,advance));advance.disabled=fulfillmentLocks.has(o.folio)||next==='completed'&&o.checkoutStatus==='cash_due';card.append(advance);}
@@ -792,6 +795,7 @@ async function startOperators() {
   for(const l of (details.lines??[]))ol.append(row(l.name+' × '+l.quantity,money(l.unit*l.quantity)));
   if(details.delivery)ol.append(row('Envío',money(details.delivery)));
   ol.append(row('Total',money(order.total)));
+  if(isTransfer(order))addTransferReview(order);
   if(order.source==='pos')ol.append(button('Ver ticket de esta venta',()=>{switchView('pos');viewPosReceipt(order,true);$('ticket').tabIndex=-1;$('ticket').focus();}));
   else if(nextStage(order)&&details.lines?.length)ol.append(button('Imprimir comanda de cocina',()=>printKitchenManual(order,crmMessage)));
   if(order.source==='web'&&order.payment!=='cash'&&Number.isSafeInteger(order.refundedCents)) {
@@ -810,6 +814,91 @@ async function startOperators() {
   }
   if(initial)ol.showModal?.();
   if(initial||hadFocus)close.focus({preventScroll:true});
+ }
+ const transferIntents=new Map(),transferLocks=new Map();
+ function addTransferReview(order){
+  const review=order.transferReview??{},box=el('section','','transfer-review');
+  box.append(el('h4','Cotejo de transferencia'));
+  if(review.status==='approved'){
+   box.append(el('p','El depósito fue cotejado y aprobado por Caja.'));
+   if(review.reviewedAt)box.append(row('Fecha de revisión',date(review.reviewedAt)));
+   ol.append(box);return;
+  }
+  if(review.notReflectedAt)box.append(row('Último aviso · no se ha reflejado',date(review.notReflectedAt)));
+  const hint=el('p',review.status==='rejected'
+   ?'No se confirmó el pago. Pedido retenido; espera un comprobante nuevo.'
+   :'Pedido retenido. Confirma el abono real en la banca. El comprobante de Instagram es opcional y por sí solo no verifica un pago.');
+  box.append(hint);ol.append(box);
+  if(!['pendingReview','needsReceipt'].includes(review.status))return;
+  const receiptVersion=typeof review.receiptVersion==='string'&&review.receiptVersion?review.receiptVersion:null;
+  if(review.hasReceipt===true&&!receiptVersion)return;
+  const path='/api/operators/orders/'+encodeURIComponent(order.folio);
+  const preview=button('Mostrar comprobante',()=>{
+   if(!active||selected!==order.folio||!receiptVersion)return;
+   const image=el('img','','transfer-receipt');image.alt='Comprobante enviado por Instagram';
+   image.referrerPolicy='no-referrer';image.setAttribute('draggable','false');
+   image.addEventListener('error',()=>{image.remove();preview.disabled=false;feedback.textContent='No se pudo cargar el comprobante privado. Actualiza el pedido.';});
+   preview.disabled=true;feedback.textContent='';
+   image.src=path+'/transfer-receipt?version='+encodeURIComponent(receiptVersion);
+   previewBox.append(image);
+  });
+  preview.className='outline';
+  const previewBox=el('div'),feedback=el('p','','transfer-feedback');feedback.setAttribute('role','status');
+  if(review.hasReceipt===true&&receiptVersion)box.append(preview,previewBox);
+  else box.append(el('p','No se adjuntó comprobante. Puedes cotejar el abono sin imagen.'));
+  const field=(label,type,placeholder)=>{
+   const wrap=el('label'),input=el('input');input.type=type;input.placeholder=placeholder;input.autocomplete='off';
+   wrap.append(el('span',label),input);box.append(wrap);return input;
+  };
+  const amount=field('Importe acreditado (MXN)','text','0.00');amount.inputMode='decimal';amount.maxLength=12;
+  const reference=field('Referencia o clave de rastreo del movimiento','text','Referencia del abono');reference.maxLength=64;
+  const note=field('Nota interna (opcional)','text','Máximo 160 caracteres');note.maxLength=160;
+  const approve=button('Confirmar transferencia',()=>submit('approve'));
+  const notReflected=button('No se ha reflejado',()=>submit('not_reflected'));notReflected.className='outline';
+  const buttons=el('div','','transfer-actions');buttons.append(approve,notReflected);box.append(buttons,feedback);
+  const contentKey=order.folio+'|'+(receiptVersion??'no-receipt');
+  const retry=transferIntents.get(contentKey);
+  if(retry){amount.value=retry.body.creditedAmountCents===undefined?'':(retry.body.creditedAmountCents/100).toFixed(2);reference.value=retry.body.creditedReference??'';note.value=retry.body.note??'';feedback.textContent='La respuesta no fue concluyente. Reintenta la misma decisión.';}
+  const setBusy=(busy)=>{
+   for(const control of [amount,reference,note])control.disabled=busy;
+   approve.disabled=busy||registerAmount(amount)!==order.total||!reference.value.trim()||reference.value.trim().length>64;
+   notReflected.disabled=busy||note.value.trim().length>160;
+  };
+  for(const field of [amount,reference,note])field.addEventListener('input',()=>setBusy(transferLocks.has(contentKey)));
+  setBusy(transferLocks.has(contentKey));
+  async function submit(decision){
+   if(!active||selected!==order.folio||transferLocks.has(contentKey))return;
+   const epoch=version,body={decision,receiptVersion};
+   if(decision==='approve'){
+    const creditedAmountCents=registerAmount(amount),creditedReference=reference.value.trim();
+    if(creditedAmountCents!==order.total){feedback.textContent='El abono cotejado debe coincidir exactamente con el total.';amount.focus();return;}
+    if(!creditedReference||creditedReference.length>64){feedback.textContent='Escribe la referencia del movimiento acreditado.';reference.focus();return;}
+    Object.assign(body,{creditedAmountCents,creditedReference});
+   }
+   const internalNote=note.value.trim();
+   if(internalNote.length>160){feedback.textContent='La nota interna debe tener 160 caracteres como máximo.';note.focus();return;}
+   if(internalNote)body.note=internalNote;
+   const fingerprint=JSON.stringify(body),existing=transferIntents.get(contentKey);
+   if(existing&&existing.fingerprint!==fingerprint){feedback.textContent='No cambies una decisión sin confirmar. Reintenta con los mismos datos o vuelve a cargar el pedido.';return;}
+   if(!window.confirm(decision==='approve'?'¿Confirmas que verificaste en banca el abono real y coincide con este pedido?':'¿Avisar que el abono no se ha reflejado, pedir otro comprobante y mantener el pedido pendiente?'))return;
+   const intent=existing??{fingerprint,body:{...body,requestId:crypto.randomUUID()}};
+   transferIntents.set(contentKey,intent);transferLocks.set(contentKey,intent);setBusy(true);feedback.textContent='Guardando revisión…';
+   try{
+    const data=await api(path+'/transfer-review',{body:intent.body});
+    if(data.order?.folio!==order.folio||(decision==='approve'?data.order.transferReview?.status!=='approved':!['needsReceipt','pendingReview'].includes(data.order.transferReview?.status)||!data.order.transferReview?.notReflectedAt))throw new Error('No se recibió el resultado de la revisión.');
+    transferIntents.delete(contentKey);
+    if(epoch===version){showOrderUpdate(data.order);renderOrders();crmMessage.textContent=decision==='approve'?'Transferencia verificada.':'Aviso de transferencia no reflejada registrado. Pedido pendiente.';}
+   }catch(error){
+    if(epoch!==version)return;
+    if(error.status>=400&&error.status<500)transferIntents.delete(contentKey);
+    if(error.status===401)handle(error,crmMessage,epoch);
+    else if(error.status===409){feedback.textContent='La revisión cambió. Actualiza el pedido.';}
+    else feedback.textContent=error.status>=400&&error.status<500?'No se pudo guardar la revisión. Revisa los datos.':'Sin confirmación del servidor. Reintenta la misma decisión.';
+   }finally{
+    if(transferLocks.get(contentKey)===intent)transferLocks.delete(contentKey);
+    if(epoch===version){setBusy(false);if(!ol.contains?.(box)&&selected===order.folio)renderDetail();}
+   }
+  }
  }
  function cashConfirmButton(order){
   const control=button('Registrar efectivo · '+money(order.total),async()=>{

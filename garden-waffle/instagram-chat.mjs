@@ -5,7 +5,7 @@ const norm=s=>s.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().replaceAll(
 const clean=(s,max)=>String(s??'').replace(/[\p{Cc}\p{Cf}]/gu,' ').replace(/\s+/g,' ').trim().slice(0,max);
 const mx=c=>formatCurrency(fromMinorUnits(c));
 const qa='Esta es una prueba: no cobres dinero ni prepares el pedido.';
-const defaultState=()=>({items:[],mode:'',address:'',name:'',cash:false});
+const defaultState=()=>({items:[],mode:'',address:'',name:'',cash:false,payment:''});
 const orderTtl=30*60_000;
 const aliases={
  pollo_picante:['chicken waffle spicy honey','chicken waffle','waffle de pollo picante','pollo picante','spicy honey','spicy'],
@@ -67,7 +67,7 @@ function exactProducts(text,menu){
 }
 const acceptedConnector=new Set(['quiero','quisiera','dame','deseo','pedir','me','das','da','puedes','poner','pon','agrega','agregar','anade','anadir','suma','sumar','otro','otra','tambien','un','una','in','el','la','los','las','de','y','e','unidades','x','waffle','waffles','por','favor','gracias','para','recoger','recojo','pickup','llevar','a','al','domicilio','delivery','envio','entrega','con','pago','efectivo','quita','quitar','elimina','eliminar','cantidad','cambia','aumenta','reduce','pedido','mi','mixto','hola','buenas','buenos','tardes','dias','noches','pagar','pagare','en','recibir','al','paso','voy','pasar']).add('y');
 const noUnknownResidue=s=>s.split(' ').every(w=>!w||acceptedConnector.has(w));
-const nextField=s=>!s.items.length?'items':!s.mode?'mode':s.mode==='delivery'&&!s.address?'address':!s.name?'name':!s.cash?'cash':'ready';
+const nextField=s=>!s.items.length?'items':!s.mode?'mode':s.mode==='delivery'&&!s.address?'address':!s.name?'name':!s.cash&&!s.payment?'cash':'ready';
 const prompt={
  items:'¿Qué waffles quieres? Puedes escribir, por ejemplo, «un chicken waffle y una fresa y crema».',
  mode:'¿Tu pedido es para recoger o a domicilio?',
@@ -93,19 +93,30 @@ function statusLine(db,last){
  const o=last&&db.folio(last);
  if(!o||o.source!=='instagram')return 'No encuentro un pedido confirmado de esta conversación.';
  const ui=db.inventory.state(o.request_id)==='hold'?'en revisión por falta de ingredientes':statuses[operationalStatus(o)]??'en revisión';
- const cash=o.payment==='cash'?(o.cash_received?'efectivo registrado':'efectivo por cobrar'):'pago pendiente';
+ const cash=o.payment==='cash'?(o.cash_received?'efectivo registrado':'efectivo por cobrar'):o.payment==='paid'&&o.details?.paymentMethod==='transfer'?'transferencia verificada':'pago pendiente';
  return 'Folio '+shortFolio(o.folio)+' · '+ui+' · '+cash+'.';
 }
-export function instagramConversation({db,key,prior,text,menu,now,sent,event,outboxId,onOrderConfirmed,pickupAddress,senderProfile}){
+export function instagramConversation({db,key,prior,text,menu,now,sent,event,outboxId,onOrderConfirmed,pickupAddress,senderProfile,transfer,reply}){
  const original=text.trim(),s=norm(original),expired=Boolean(prior&&prior.expires<=now);
  const saved=prior?.data?.chat;
  const state=(!expired&&saved&&!prior.folio)?{...saved,items:saved.items.map(v=>({...v}))}:defaultState();
+ const enabled=typeof transfer?.register==='function';
+ const paymentPrompt=enabled?'¿Pagas en efectivo al recibir o por transferencia?':'En Instagram el pedido queda en efectivo al recibir, sin cargo en línea. Responde «efectivo» para continuar.';
+ const prompts={...prompt,cash:paymentPrompt};
  const last=prior?.folio??prior?.data?.lastFolio??'';
  const persist=()=>db.zSaveDraft(key,'-',sent,now+orderTtl,{chat:state,lastFolio:last});
- const replyNext=()=>{persist();return prompt[nextField(state)]??'Dime qué quieres cambiar.';};
+ const replyNext=()=>{persist();return prompts[nextField(state)]??'Dime qué quieres cambiar.';};
  const supplyOptions=prefix=>prefix+' Opciones disponibles:\n'+availableMenu(menu);
  const help='Escribe MENÚ para ver los waffles, dime cuáles quieres y para recoger o domicilio, o usa EDITAR, CANCELAR o ESTADO.';
  const finish=(q,fulfillment)=>{
+  if(state.payment==='transferencia'){
+   if(!enabled)return 'La transferencia todavía no está habilitada aquí. No se registró el pedido.';
+   const pending=transfer.pending?.(key);
+   if(pending?.folio)return 'Ya hay una transferencia pendiente en este chat. Folio '+shortFolio(pending.folio)+'. No generé otra solicitud.';
+   const result=transfer.register({scope:key,requestId:state.requestId,mode:fulfillment,details:q,now,reply});
+   db.zConfirm(key,result.folio,sent);
+   return 'Solicitud de prueba registrada. Folio '+shortFolio(result.folio)+'. Total '+mx(q.total)+' MXN. Transferencia pendiente de revisión manual. No se ha confirmado el pago ni se enviará a cocina. Si ya transferiste puedes enviar una foto con «Folio '+shortFolio(result.folio)+'».';
+  }
   const ord=db.put({request_id:randomUUID(),folio:randomUUID(),fingerprint:event,source:'instagram',payment:'cash',
    created:new Date(now).toISOString(),fulfillment,total_minor:q.total,details:q});
   db.inventory.capture(ord.request_id,ord.details.lines);
@@ -124,26 +135,31 @@ export function instagramConversation({db,key,prior,text,menu,now,sent,event,out
   pickupName();
   const next=nextField(state);if(next!=='ready')return replyNext();
   const q=quote(state.items,state.mode,{products:menu}),token=randomUUID().slice(0,8);
+  state.requestId=randomUUID();
   if(!db.inventory.canCapture(q.lines)){persist();return supplyOptions('No hay ingredientes suficientes para esa combinación. Puedes quitar una opción o cambiar cantidades.');}
   db.zSaveDraft(key,token,sent,now+orderTtl,{chat:state,lastFolio:last,mode:state.mode,details:{...q,name:state.name,address:state.mode==='delivery'?state.address:'',cash:null,change:null},summaryEvent:outboxId});
   return (prefix?prefix+'\n':'')+'Resumen de prueba:\n'+q.lines.map(l=>'• '+l.quantity+' × '+l.name+' · '+mx(l.quantity*l.unit)).join('\n')+
-   '\n'+modeText(state.mode)+' · Subtotal '+mx(q.subtotal)+' · Envío '+mx(q.delivery)+' · Total '+mx(q.total)+' MXN. Efectivo por cobrar.\n'+
+   '\n'+modeText(state.mode)+' · Subtotal '+mx(q.subtotal)+' · Envío '+mx(q.delivery)+' · Total '+mx(q.total)+' MXN. '+(state.payment==='transferencia'?'Transferencia pendiente de revisión manual.':'Efectivo por cobrar.')+'\n'+
    'Responde CONFIRMO '+token+' (o SÍ después de ver este resumen). Puedes escribir EDITAR o CANCELAR. '+qa;
  };
  if(/^(menu|carta|catalogo)( por favor)?$/.test(s)||/^(que (?:tienen|venden|hay)|me (?:manda|mandas|pasas) el menu)$/.test(s))return heading(menu);
  if(/^(hola|buen(?:os dias|as tardes|as noches)|buenas|ayuda|informacion)( garden waffle)?$/.test(s))return 'Hola, soy el asistente de Garden Waffle. '+help;
- if(/^(gracias|muchas gracias|ok|sale|va|entiendo)$/.test(s))return state.items.length?prompt[nextField(state)]??'Para confirmar, usa el código del resumen.':help;
+ if(/^(gracias|muchas gracias|ok|sale|va|entiendo)$/.test(s))return state.items.length?prompts[nextField(state)]??'Para confirmar, usa el código del resumen.':help;
  if(/\b(?:humano|persona real|encargad[oa]|asesor|hablar con alguien)\b/.test(s))return 'Puedes dejar tu solicitud en este mismo chat para que la vea una persona del negocio. No puedo garantizar cuándo la revisará.';
  if(/^(?:cual es )?(?:la )?(?:ubicacion|direccion|donde (?:estan|se recoge|puedo recoger))$/.test(s)){
   const address=clean(pickupAddress,170);
   return address?'Punto de recogida: '+address+'. Elige «recoger» al pedir.':'No tengo una dirección de recogida confirmada en este chat. Pídela al negocio antes de acudir.';
  }
  if(/\b(?:horario|hora abren|cuanto tarda|tiempo (?:de|para)|cuando abren|hora cierran|manana|hoy a las|programad[oa])\b/.test(s))return 'No puedo confirmar horarios, tiempos ni pedidos programados por este chat. Consulta directamente con el negocio.';
- if(/^(?:pago|pagos|formas? de pago|como (?:pago|puedo pagar)|aceptan tarjeta)$/.test(s))return 'En este canal de prueba solo efectivo al recibir. No se hacen cargos en línea. No envíes datos de tarjeta, cuenta ni comprobantes por el chat.';
- if(/\b(?:transferencia|transferir|spei|clabe)\b/.test(s)) return 'La transferencia todavía no está habilitada aquí. No envíes datos bancarios ni comprobantes. No se registró el pedido ni se verificó ningún pago. Podemos seguir con efectivo al recibir.';
+ if(/^(?:pago|pagos|formas? de pago|como (?:pago|puedo pagar)|aceptan tarjeta)$/.test(s))return enabled?'En este canal de prueba puedes elegir efectivo al recibir o transferencia revisada por el negocio. No envíes datos de tarjeta ni claves.':'En este canal de prueba solo efectivo al recibir. No se hacen cargos en línea. No envíes datos de tarjeta, cuenta ni comprobantes por el chat.';
+ const transferWord=/\b(?:transferencia|transferir|spei|clabe)\b/.test(s);
+ if(transferWord&&!enabled) return 'La transferencia todavía no está habilitada aquí. No envíes datos bancarios ni comprobantes. No se registró el pedido ni se verificó ningún pago. Podemos seguir con efectivo al recibir.';
  if(/\b(?:tarjeta|paypal|stripe)\b/.test(s))return 'Esta conversación de prueba no acepta tarjeta ni pagos en línea. No envíes datos de pago. Si quieres seguir, indica Pago: efectivo al recibir.';
  const check=s.match(/^(?:estado|seguimiento|mi pedido)(?: (?:folio )?([0-9a-f-]{8,36}))?$/);
  if(check){
+  const pending=enabled&&transfer.pending?.(key);
+  if(pending?.folio&&(!check[1]||check[1]===pending.folio.slice(0,8).toLowerCase()||check[1]===pending.folio.toLowerCase()))
+   return 'Folio '+shortFolio(pending.folio)+' · transferencia pendiente de revisión manual.';
   if(check[1]&&(!last||check[1]!==last&&check[1]!==last.slice(0,8)))return 'No encuentro ese folio en esta conversación.';
   return statusLine(db,last);
  }
@@ -161,9 +177,9 @@ export function instagramConversation({db,key,prior,text,menu,now,sent,event,out
  if(confirm||yes){
   if(prior?.folio&&(!confirm||confirm[1]===prior.token))return 'Ese pedido ya se registró. Folio '+shortFolio(prior.folio)+'. No se generó un segundo pedido.';
   const q=prior?.data?.details??null;
-  if(yes&&nextField(state)==='cash'&&!q){state.cash=true;return preview();}
+  if(yes&&nextField(state)==='cash'&&!q){state.cash=true;state.payment='efectivo';return preview();}
   if(expired||!q||!prior||prior.token==='-'||confirm&&confirm[1]!==prior.token)
-   return 'No tengo una cotización activa para ese código. '+(state.items.length?prompt[nextField(state)]??help:help);
+   return 'No tengo una cotización activa para ese código. '+(state.items.length?prompts[nextField(state)]??help:help);
   // A plain yes cannot confirm a preview the provider has not accepted for this exact conversation.
   if(yes&&!db.zReplyWasSent(prior.data?.summaryEvent))return 'Para confirmar después de ver el resumen, responde CONFIRMO seguido de su código.';
   if(!db.ordersOpen())return 'Los pedidos están pausados por ahora. No se registró ni se cobró nada.';
@@ -179,7 +195,16 @@ export function instagramConversation({db,key,prior,text,menu,now,sent,event,out
  if(!db.ordersOpen())return 'Los pedidos están pausados por ahora. No se registró ni se cobró nada.';
  const {fields,residual}=collectFields(original);
  const fieldStep=nextField(state);
- let remainder=regular(residual),edit=false;
+ const transferChoice=/\b(?:(?:pago|pagar|pagare)(?: (?:con|por|en|mediante))? (?:transferencia|spei)|por transferencia)\b/;
+ const exactTransfer=/^(?:transferencia|spei|transferencia bancaria)$/;
+ const paymentText=norm(fields.pago??'');
+ const naturalTransfer=enabled&&(exactTransfer.test(paymentText)||transferChoice.test(norm(residual))||(fieldStep==='cash'&&exactTransfer.test(norm(residual))));
+ if(transferWord&&!naturalTransfer)return 'Si quieres pagar por transferencia, escribe «pago con transferencia». No compartas datos de tu cuenta.';
+ if(naturalTransfer&&/\befectivo\b/.test(s))return 'Elige una sola forma de pago: efectivo o transferencia.';
+ if(naturalTransfer){state.cash=false;state.payment='transferencia';}
+ let remainder=regular(residual),edit=naturalTransfer;
+ const orderIntent=/\b(?:quiero|quisiera|dame|deseo|pedir|me das)\b/.test(remainder);
+ if(naturalTransfer)remainder=remainder.replace(transferChoice,'').replace(exactTransfer,'').trim();
  let mode=getMode(regular(fields.modalidad??'')||remainder);
  const simpleMode=/^(?:para |a )?(?:recoger|recojo|pickup|domicilio|entrega|envio|delivery|para llevar)$/.test(remainder);
  if(mode==='ambiguous')return 'Elige una modalidad: ¿recoger o a domicilio?';
@@ -194,15 +219,15 @@ export function instagramConversation({db,key,prior,text,menu,now,sent,event,out
   state.address=a;edit=true;
  }
  if(fields.pago!==undefined){
-  if(norm(fields.pago)!=='efectivo')return prompt.cash+' Indica Pago: efectivo. No envíes datos de tarjeta o transferencia.';
-  state.cash=true;edit=true;
+  if(!naturalTransfer&&paymentText!=='efectivo')return paymentPrompt;
+  if(!naturalTransfer){state.cash=true;state.payment='efectivo';}edit=true;
  }
  if(fields.modalidad!==undefined&&!mode)return prompt.mode;
  if(mode&&(fields.modalidad!==undefined||simpleMode)){
   state.mode=mode;if(mode==='pickup')state.address='';
   edit=true;if(simpleMode)remainder='';
  }
- if(/^(?:efectivo|pago(?: en)? efectivo|en efectivo)$/.test(remainder)){state.cash=true;edit=true;remainder='';}
+ if(/^(?:efectivo|pago(?: en)? efectivo|en efectivo)$/.test(remainder)){state.cash=true;state.payment='efectivo';edit=true;remainder='';}
  else if(/^(?:no|tarjeta|transferencia|pago(?: con| por)? (?:tarjeta|transferencia))$/.test(remainder)&&fieldStep==='cash')return prompt.cash;
  if(remainder&&fieldStep==='address'&&fields.direccion===undefined&&addressOK(clean(original,170))&&!/^(?:quiero|agrega|quita|cantidad)\b/.test(remainder)){
   state.address=clean(original,170);return preview();
@@ -237,17 +262,17 @@ export function instagramConversation({db,key,prior,text,menu,now,sent,event,out
   state.items=[...basket].map(([id,quantity])=>({id,quantity}));
   if(mode){state.mode=mode;if(mode==='pickup')state.address='';}
   const naturalCash=norm(fields.pago??'')==='efectivo'||/\b(?:(?:pago|pagar|pagare)(?: en)? efectivo|en efectivo al recibir)\b/.test(remainder);
-  if(naturalCash)state.cash=true;
+  if(naturalCash){state.cash=true;state.payment='efectivo';}
   pickupName();
-  const oneShot=(!saved||!saved.items.length||expired||prior?.folio)&&!change&&!fields.producto&&Boolean(mode)&&naturalCash&&/\b(?:quiero|quisiera|dame|deseo|pedir|me das)\b/.test(remainder)&&nextField(state)==='ready';
+  const oneShot=(!saved||!saved.items.length||expired||prior?.folio)&&!change&&!fields.producto&&Boolean(mode)&&(naturalCash||naturalTransfer)&&orderIntent&&nextField(state)==='ready';
   if(oneShot){
    const q=quote(state.items,state.mode,{products:menu});
    if(!db.inventory.canCapture(q.lines)){persist();return supplyOptions('No hay ingredientes suficientes para esa combinación.');}
    const details={...q,name:state.name,address:state.mode==='delivery'?state.address:'',cash:null,change:null};
    const previous=prior?.folio&&!expired?db.folio(prior.folio):null;
-   if(previous&&previous.fulfillment===state.mode&&JSON.stringify(previous.details)===JSON.stringify(details))
+   if(previous&&previous.fulfillment===state.mode&&(previous.payment==='transfer')===naturalTransfer&&JSON.stringify(previous.details)===JSON.stringify(details))
     return 'Ese pedido ya se registró. Folio '+shortFolio(previous.folio)+'. Si de verdad quieres otro igual, escribe NUEVO PEDIDO antes de repetirlo.';
-   persist();
+   state.requestId=randomUUID();persist();
    return finish(details,state.mode)+'\n'+q.lines.map(l=>l.quantity+' × '+l.name).join(' · ')+' · '+modeText(state.mode)+' · Subtotal '+mx(q.subtotal)+' · Envío '+mx(q.delivery)+'.';
   }
   return preview();
@@ -260,5 +285,5 @@ export function instagramConversation({db,key,prior,text,menu,now,sent,event,out
   return supplyOptions('No encontré ese waffle. No cambié tu pedido.');
  if(edit)return preview();
  if(remainder==='pedido'||remainder==='pedir')return replyNext();
- return (expired?'El borrador anterior venció. ':'')+(state.items.length?prompt[nextField(state)]??help:'No entendí el mensaje. '+help);
+ return (expired?'El borrador anterior venció. ':'')+(state.items.length?prompts[nextField(state)]??help:'No entendí el mensaje. '+help);
 }

@@ -53,7 +53,7 @@ export function makeKitchenPrint(db){
      ...data.lines.flatMap(l=>[l.quantity+' x '+display(l.name),money(l.unit*l.quantity)]),
      'Total: '+money(row.total_minor),'Efectivo: '+money(data.cash),'Cambio: '+money(data.change)
     ]:[
-     'Garden Waffles',...(['whatsapp','instagram'].includes(row.source)?['COMANDA PRUEBA · '+row.source.toUpperCase(),'NO PREPARAR','Efectivo por cobrar: '+money(row.total_minor)]:row.payment==='cash'?['COMANDA · PAGO EN EFECTIVO','Cobrar: '+money(row.total_minor)]:['COMANDA SIMULADA','NO PREPARAR']),folio,
+     'Garden Waffles',...(['whatsapp','instagram'].includes(row.source)?['COMANDA PRUEBA · '+row.source.toUpperCase(),'NO PREPARAR',row.payment==='paid'&&data.paymentMethod==='transfer'?'Transferencia confirmada: '+money(row.total_minor):'Efectivo por cobrar: '+money(row.total_minor)]:row.payment==='cash'?['COMANDA · PAGO EN EFECTIVO','Cobrar: '+money(row.total_minor)]:['COMANDA SIMULADA','NO PREPARAR']),folio,
      row.fulfillment==='delivery'?'ENTREGA A DOMICILIO':'RECOGER',
      ...data.lines.map(l=>l.quantity+' x '+display(l.name))
     ];
@@ -76,3 +76,4 @@ export function makeKitchenPrint(db){
   }
  };
 }
+
