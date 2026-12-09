@@ -4,7 +4,7 @@ import {randomUUID,timingSafeEqual,createHash,createHmac} from 'node:crypto';
 import {pathToFileURL} from 'node:url';
 import {readFile} from 'node:fs/promises';
 import {existsSync} from 'node:fs';
-import {quote,DELIVERY_MINOR,validRequestId,operationalStatus,fulfillmentTargets,nextFulfillment,menuDisplay} from './domain.mjs';
+import {quote,DELIVERY_MINOR,validRequestId,operationalStatus,fulfillmentTargets,nextFulfillment,menuDisplay,confirmedTransfer} from './domain.mjs';
 import {openStore} from './store.mjs';
 import {makeStripeRefunds} from './refunds.mjs';
 import {makeOperatorAuth} from './operators-auth.mjs';
@@ -59,12 +59,13 @@ function googlePickupEmbed(value){
   return u.origin==='https://www.google.com'&&u.pathname==='/maps/embed'&&!u.username&&!u.password&&!u.hash&&u.searchParams.has('pb')&&[...u.searchParams.keys()].every(k=>k==='pb')?u.href:'';
  }catch{return '';}
 }
-export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site='',pickupAddress='',pickupMapEmbed='',fetcher=fetch,zernio={},zernioWhatsApp={},instagramOrderQA=false,instagramPrintQA=false,cashNow=Date.now,printToken='',printNow=Date.now,webCash=false}){
+export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site='',pickupAddress='',pickupMapEmbed='',fetcher=fetch,zernio={},zernioWhatsApp={},instagramOrderQA=false,instagramPrintQA=false,cashNow=Date.now,printToken='',printNow=Date.now,webCash=false,instagramTransferQA=false,transferNow=Date.now}){
  const mapEmbed=pickupAddress.trim()?googlePickupEmbed(pickupMapEmbed):'';
  const canStripe=/^(?:sk|rk)_test_/.test(stripeKey)&&/^whsec_/.test(webhookSecret)&&/^https:\/\/[^/]+$/.test(site);
  const igReady=isZernioPilotReady(zernio);
  const igOrderReady=igReady&&instagramOrderQA===true;
  const igPrintReady=igOrderReady&&instagramPrintQA===true;
+ const igTransferReady=igOrderReady&&instagramTransferQA===true;
  const waReady=isZernioPilotReady(zernioWhatsApp,'whatsapp')&&zernioWhatsApp.accountId!==zernio.accountId;
  const auth=makeOperatorAuth({operatorKey,site});
  const attempts=new Map();
@@ -77,11 +78,35 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
  const printable=id=>{
   const o=db.get(id);
   if(!o||stockStatus(o)==='hold'||o.source==='instagram'&&!igOrderReady)return false;
-  return o.source==='pos'&&o.payment==='cash'||(o.source==='web'&&o.payment==='paid'||remoteCash(o))&&operationalStatus(o)==='received'
+  return o.source==='pos'&&o.payment==='cash'||(o.source==='web'&&o.payment==='paid'||remoteCash(o)||confirmedTransfer(o))&&operationalStatus(o)==='received'
    &&!['full','pending'].includes(refunds.summary(o).refundStatus);
  };
  const printIfReady=id=>{if(printOn&&printable(id))db.print.enqueue(id,printNow());};
- const staffOrder=o=>({...publicOrder(o),inventoryStatus:stockStatus(o),fulfillmentUpdatedAt:o.fulfillment_changed??null,printStatus:db.print.state(o.request_id,printNow()),details:o.details,...refunds.summary(o)});
+ const staffOrder=o=>{
+  const transferReview=db.transfer.summary(o.request_id);
+  return {...publicOrder(o),inventoryStatus:stockStatus(o),fulfillmentUpdatedAt:o.fulfillment_changed??null,
+   printStatus:db.print.state(o.request_id,printNow()),details:o.details,...refunds.summary(o),
+   ...(transferReview?{transferReview}:{})};
+ };
+ const transferForMessage=body=>{
+  const m=body?.message,conv=m?.conversationId,sender=m?.sender?.id;
+  const id=x=>typeof x==='string'&&/^[A-Za-z0-9:_-]{1,180}$/.test(x);
+  if(!igTransferReady||body?.test===true||body?.metadata?.standby||body?.event!=='message.received'||
+     m?.platform!=='instagram'||m?.direction!=='incoming'||m.storyReply||m.isStoryMention||
+     !id(conv)||!id(sender)||body?.account?.accountId!==zernio.accountId||
+     (zernio.profileId&&body?.account?.profileId!==zernio.profileId)||
+     (zernio.allowedSender&&zernio.allowedSender!==sender)||(zernio.allowedConversation&&zernio.allowedConversation!==conv))return null;
+  const sent=Date.parse(m.sentAt),current=transferNow();
+  if(!Number.isFinite(sent)||sent<current-24*3600*1000||sent>current+60*1000)return null;
+  const expectedScope=createHash('sha256').update(JSON.stringify(['instagram-order-qa-v1',zernio.profileId,zernio.accountId,conv,sender])).digest('hex');
+  const verify=scope=>{if(scope!==expectedScope)throw err(403,'Chat distinto a la solicitud de transferencia.');};
+  const replyPrefix=instagramReplyPrefix(zernio);
+  return {
+   register({scope,requestId,mode,details}){verify(scope);return db.transfer.register({scope,requestId,mode,details,now:transferNow(),account:zernio.accountId,conversation:conv,replyPrefix});},
+   pending(scope){verify(scope);return db.transfer.pending(scope);},
+   attach({scope,folio,receiptBytes,contentType}){verify(scope);return db.transfer.attach({scope,folio,receiptBytes,contentType,now:transferNow()});},
+  };
+ };
  function orderView(o){
   const result=publicOrder(o);
   if(o.source==='web'&&o.payment==='paid'){
@@ -265,6 +290,33 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
     });
     return respond(200,changed);
    }
+   const transferRoute=p.match(/^\/api\/operators\/orders\/([a-f\d-]{36})\/transfer-(receipt|review)$/i);
+   if(transferRoute&&(m==='GET'&&transferRoute[2]==='receipt'||m==='POST'&&transferRoute[2]==='review')){
+    checkOps(req);
+    const folio=transferRoute[1];
+    if(m==='GET'){
+     const order=db.folio(folio),image=order&&db.transfer.image(order.request_id);
+     if(!image)throw err(404,'Este pedido no tiene imagen de comprobante.');
+     const bytes=Buffer.from(image.bytes);
+     res.writeHead(200,{'Content-Type':image.mimetype,'Content-Length':bytes.length,'Cache-Control':'private, no-store',
+      'Cross-Origin-Resource-Policy':'same-origin','Content-Disposition':'inline'});
+     res.end(bytes);return;
+    }
+    if(!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type']??''))throw err(415,'Se espera JSON.');
+    const {body}=await jsonBody(req,2048);
+    if(!body||typeof body!=='object'||Array.isArray(body))throw err(400,'Revisión inválida.');
+    const result=db.zTransaction(()=>{
+     const order=db.folio(folio);
+     if(!order)throw err(404,'Pedido no localizado.');
+     // The current Caja pilot has one shared role, not individual operator logins.
+     return db.transfer.review(order,body,{operatorId:'caja-compartida',now:transferNow(),onApproved:id=>{
+      if(!igTransferReady)throw err(409,'El piloto de transferencias no está habilitado.',{code:'transfer_qa_disabled'});
+      db.print.enqueue(id,printNow());
+      if(db.print.state(id,printNow())!=='queued')throw err(409,'No se pudo poner la comanda en cola.',{code:'transfer_print_not_queued'});
+     }});
+    });
+    return respond(200,{order:staffOrder(result)});
+   }
    const cashRoute=p.match(/^\/api\/operators\/orders\/([a-f\d-]{36})\/cash-received$/i);
    if(m==='POST'&&cashRoute){
     checkOps(req);
@@ -326,7 +378,7 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
     const {body,raw}=await jsonBody(req,128*1024);
     if(!validZernio(raw,req.headers['x-zernio-signature'],config.secret))throw err(401,'Firma Zernio no válida.');
     if(!validZernioEnvelope(body,req.headers))throw err(400,'Encabezados Zernio inválidos.');
-    const result=processZernio({db,body,...config,platform:whatsapp?'whatsapp':'instagram',instagramOrderQA:!whatsapp&&igOrderReady,pickupAddress,onOrderConfirmed:printIfReady});
+    const result=processZernio({db,body,...config,platform:whatsapp?'whatsapp':'instagram',instagramOrderQA:!whatsapp&&igOrderReady,pickupAddress,onOrderConfirmed:printIfReady,transfer:whatsapp?null:transferForMessage(body)});
     if(!whatsapp&&config.allowedConversation){
      // Record only progress and matching predicates for the pilot, not contact IDs or contents.
      console.info('Instagram pilot',JSON.stringify({queued:!!result.queued,duplicate:!!result.duplicate,ignored:!!result.ignored,
@@ -412,7 +464,8 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  const db=openStore(process.env.GW_DB_PATH||'./data/garden.sqlite');
- const app=makeServer({db,operatorKey:process.env.GW_OPERATOR_KEY,stripeKey:process.env.GW_STRIPE_TEST_KEY,webhookSecret:process.env.GW_STRIPE_WEBHOOK_SECRET,site:process.env.GW_PUBLIC_URL,pickupAddress:process.env.GW_PICKUP_ADDRESS,pickupMapEmbed:process.env.GW_PICKUP_MAP_EMBED_URL,printToken:process.env.GW_KITCHEN_PRINT_TOKEN,webCash:process.env.GW_WEB_CASH==='1',instagramOrderQA:process.env.GW_ZERNIO_IG_ORDER_QA==='1',instagramPrintQA:process.env.GW_ZERNIO_IG_PRINT_QA==='1',zernio:{secret:process.env.GW_ZERNIO_WEBHOOK_SECRET,apiKey:process.env.GW_ZERNIO_API_KEY,accountId:process.env.GW_ZERNIO_ACCOUNT_ID,profileId:process.env.GW_ZERNIO_PROFILE_ID,allowedSender:process.env.GW_ZERNIO_TEST_SENDER_ID,allowedConversation:process.env.GW_ZERNIO_TEST_CONVERSATION_ID},zernioWhatsApp:{secret:process.env.GW_ZERNIO_WA_WEBHOOK_SECRET,apiKey:process.env.GW_ZERNIO_WA_API_KEY,accountId:process.env.GW_ZERNIO_WA_ACCOUNT_ID,profileId:process.env.GW_ZERNIO_WA_PROFILE_ID,allowedSender:process.env.GW_ZERNIO_WA_TEST_SENDER_ID}});
+ const app=makeServer({db,operatorKey:process.env.GW_OPERATOR_KEY,stripeKey:process.env.GW_STRIPE_TEST_KEY,webhookSecret:process.env.GW_STRIPE_WEBHOOK_SECRET,site:process.env.GW_PUBLIC_URL,pickupAddress:process.env.GW_PICKUP_ADDRESS,pickupMapEmbed:process.env.GW_PICKUP_MAP_EMBED_URL,printToken:process.env.GW_KITCHEN_PRINT_TOKEN,webCash:process.env.GW_WEB_CASH==='1',instagramOrderQA:process.env.GW_ZERNIO_IG_ORDER_QA==='1',instagramPrintQA:process.env.GW_ZERNIO_IG_PRINT_QA==='1',instagramTransferQA:process.env.GW_ZERNIO_IG_TRANSFER_QA==='1',zernio:{secret:process.env.GW_ZERNIO_WEBHOOK_SECRET,apiKey:process.env.GW_ZERNIO_API_KEY,accountId:process.env.GW_ZERNIO_ACCOUNT_ID,profileId:process.env.GW_ZERNIO_PROFILE_ID,allowedSender:process.env.GW_ZERNIO_TEST_SENDER_ID,allowedConversation:process.env.GW_ZERNIO_TEST_CONVERSATION_ID},zernioWhatsApp:{secret:process.env.GW_ZERNIO_WA_WEBHOOK_SECRET,apiKey:process.env.GW_ZERNIO_WA_API_KEY,accountId:process.env.GW_ZERNIO_WA_ACCOUNT_ID,profileId:process.env.GW_ZERNIO_WA_PROFILE_ID,allowedSender:process.env.GW_ZERNIO_WA_TEST_SENDER_ID}});
  app.listen(Number(process.env.PORT||3000),'0.0.0.0',()=>console.log('Garden Waffle listo'));
  process.once('SIGTERM',()=>app.close(()=>{db.close();process.exit(0);}));
 }
+
