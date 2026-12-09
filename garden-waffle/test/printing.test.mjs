@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {runInNewContext} from 'node:vm';
 import {randomUUID,webcrypto} from 'node:crypto';
-import {catalog} from '../domain.mjs';
+import {catalog,menuDisplay} from '../domain.mjs';
 
 class Element {
  constructor(tag='div'){this.tagName=tag;this.children=[];this.handlers=new Map();this.value='';this.textContent='';}
@@ -518,13 +518,20 @@ test('Caja ofrece botones directos, respeta disponibilidad y prepara el cambio s
  assert.ok(!page.requests.includes('/api/operators/sales'));
 });
 
-test('Tienda integra el sello y muestra fotos locales distintas para sus dos waffles',async()=>{
+test('Tienda muestra fotos locales disponibles y usa ilustración para waffles sin foto',async()=>{
  const [html,css]=await Promise.all(['index.html','style.css'].map(name=>readFile(new URL('../public/'+name,import.meta.url),'utf8')));
  assert.match(html,/<div class="hero-brand"><img[^>]*src="\/brand\/garden-waffles\.png"/);
  assert.match(html,/Fotos ilustrativas/);
  assert.match(css,/\.hero-brand-mark\{[^}]*mix-blend-mode:multiply/);
- const page=await pilotPage('store','',()=>({catalog,stripe:false}));
- const images=page.get('products').children.map(card=>card.find(n=>n.tagName==='img'));
+ const photos=[
+  {url:'/brand/fresa-y-crema.webp',alt:'Waffle con fresas y crema'},
+  {url:'/brand/chicken-spicy-honey.webp',alt:'Waffle con pollo crujiente y miel picante'}
+ ];
+ const page=await pilotPage('store','',()=>({catalog:catalog.map((p,i)=>({...p,...menuDisplay(p),...(photos[i]?{photo:photos[i]}:{})})),stripe:false}));
+ const cards=page.get('products').children,images=cards.map(card=>card.find(n=>n.tagName==='img')).filter(Boolean);
+ assert.equal(cards.length,6);
+ assert.equal(cards[2].find(n=>n.tagName==='img'),undefined);
+ assert.match(cards[2].text().join(' '),/Pollo BBQ.*105\.00/);
  assert.deepEqual(images.map(i=>i.src),['/brand/fresa-y-crema.webp','/brand/chicken-spicy-honey.webp']);
  assert.match(images[0].alt,/fresas y crema/);
  assert.match(images[1].alt,/pollo crujiente/);

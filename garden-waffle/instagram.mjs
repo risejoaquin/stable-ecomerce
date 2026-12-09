@@ -1,5 +1,5 @@
 import {createHash,createHmac,timingSafeEqual,randomUUID} from 'node:crypto';
-import {quote,formatCurrency,fromMinorUnits,catalog} from './domain.mjs';
+import {quote,formatCurrency,fromMinorUnits,catalog,menuDisplay,DELIVERY_MINOR} from './domain.mjs';
 const short=(s,n)=>typeof s==='string'&&s.length<=n?s:'';
 const simplify=s=>s.normalize('NFD').replace(/\p{M}/gu,'').trim().toLowerCase();
 const trim=(s,n)=>s.trim().replace(/\s+/g,' ').slice(0,n);
@@ -39,7 +39,7 @@ export function parseInstagram(text,products=catalog){
  const token=/^confirmo ([\da-f]{8})$/.exec(head)?.[1];if(token)return {action:'confirm',token};
  return {action:'ignore'};
 }
-const form='Escribe en un mensaje: PEDIDO; Producto: nombre o clave del menú; Cantidad: 1; Modalidad: recoger o entrega; Nombre: tu nombre. Si es entrega, agrega Dirección: calle y referencia. El envío cuesta $40 MXN. No envíes datos de pago.';
+const form='Escribe en un mensaje: PEDIDO; Producto: nombre o clave del menú; Cantidad: 1; Modalidad: recoger o entrega; Nombre: tu nombre. Si es entrega, agrega Dirección: calle y referencia. El envío cuesta '+mx(DELIVERY_MINOR)+' MXN. No envíes datos de pago.';
 const whatsappForm='Escribe en un mensaje: PEDIDO; Producto: nombre o clave del menú; Cantidad: 1; Modalidad: recoger o entrega; Nombre: tu nombre; Pago: efectivo. Si es entrega, agrega Dirección: calle y referencia. No envíes datos bancarios.';
 const hasCashAgreement=text=>{
  const payments=text.split(/\n|;/).map(s=>simplify(s)).filter(s=>/^pago\s*:/.test(s));
@@ -66,7 +66,12 @@ export function processZernio({db,body,profileId,accountId,allowedSender,now=Dat
   };
   let response;
   if(parsed.action==='menu'){
-   response='Menú: '+menu.map(x=>x.name+' '+mx(x.cents)+(unavailable(x.id,1)?' (agotado)':'')).join(' · ')+'. '+instruction;
+   const rows=menu.map(product=>{
+    const {displayTitle,displayPrice}=menuDisplay(product);
+    return '• '+displayTitle+' · '+displayPrice+(unavailable(product.id,1)?' (agotado)':'');
+   });
+   response=rows.length?'Menú Garden Waffle\n'+rows.join('\n')+'\nRecoger sin cargo de envío · Domicilio +'+mx(DELIVERY_MINOR)+' MXN.\n'+instruction:
+    'Por ahora no hay waffles en el menú.';
   } else if(whatsapp&&!db.ordersOpen()&&!(parsed.action==='confirm'&&prior?.folio&&prior.token===parsed.token)){
    response='Los pedidos están pausados por ahora. No se registró ni se cobró nada.';
   } else if(parsed.action==='draft'){

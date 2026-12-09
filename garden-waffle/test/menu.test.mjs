@@ -71,11 +71,11 @@ test('precios viejos no inician cobro ni venta nuevos; el mismo intento de Strip
  const reused=await (await post('/api/checkout',{...original,expectedUnits:{fresa:11000}})).json();assert.equal(reused.total,9500);assert.equal(calls.length,2);
  const newOrder=await (await post('/api/checkout',draft(11000))).json();assert.equal(newOrder.total,11000);
 });
-test('el precio y agotado sobreviven reinicio sin alterar el otro producto',()=>{
+test('el precio y agotado sobreviven reinicio sin alterar los demás productos',()=>{
  const dir=mkdtempSync(join(tmpdir(),'gw-menu-test-')),path=join(dir,'app.sqlite');
  try{
   const first=openStore(path);first.saveMenu('fresa',{...edit,paused:true});first.close();
-  const second=openStore(path);try{assert.deepEqual(second.catalog().map(x=>[x.id,x.cents,x.paused]),[['fresa',11000,true],['pollo_picante',10500,false]]);}finally{second.close();}
+  const second=openStore(path);try{assert.deepEqual(second.catalog().map(x=>[x.id,x.cents,x.paused]),[['fresa',11000,true],['pollo_picante',10500,false],['pollo_bbq',10500,false],['jamon_queso',8900,false],['platano_chocolate',9900,false],['azucar_canela',7900,false]]);}finally{second.close();}
  }finally{rmSync(dir,{recursive:true,force:true});}
 });
 

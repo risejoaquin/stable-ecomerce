@@ -105,7 +105,7 @@ test('el CRM distingue caja en efectivo, Instagram sin cobro y un pedido Stripe 
 test('catálogo ficticio, dirección configurable, y registros de Chocolate conservados sin venderlo de nuevo',async t=>{
  const f=await setup(t),catalog=await (await fetch(f.base+'/api/catalog')).json();
  assert.equal(catalog.demo,true);assert.equal(catalog.pickupAddress,'Lugar 42, Empalme');
- assert.deepEqual(catalog.catalog.map(p=>[p.id,p.title,p.cents]),[['fresa','Waffle de Fresa y Crema',9500],['pollo_picante','Chicken Waffle Spicy Honey',10500]]);
+ assert.deepEqual(catalog.catalog.map(p=>[p.id,p.title,p.cents]),[['fresa','Fresa y crema',9500],['pollo_picante','Chicken Waffle Spicy Honey',10500],['pollo_bbq','Pollo BBQ',10500],['jamon_queso','Jamón y queso',8900],['platano_chocolate','Plátano con chocolate',9900],['azucar_canela','Azúcar y canela',7900]]);
  const old=orderInput('pickup','chocolate'), rejected=await f.post('/api/checkout',old);
  assert.equal(rejected.status,400);
  const q=quote(old.items,old.mode,{includeLegacy:true});

@@ -10,7 +10,7 @@ test('el cotejo de despliegue verifica la app local sin solicitar autenticación
  await new Promise(r=>app.listen(0,'127.0.0.1',r));
  t.after(async()=>{await new Promise(r=>app.close(r));db.close();});
  const result=await checkPilot('http://127.0.0.1:'+app.address().port);
- assert.deepEqual(result,{ok:true,products:2,ordersOpen:true,stripeTestReady:false,pickupConfigured:true,mapConfigured:false,protectedViews:3,matchingAssets:2});
+ assert.deepEqual(result,{ok:true,products:6,ordersOpen:true,stripeTestReady:false,pickupConfigured:true,mapConfigured:false,protectedViews:3,matchingAssets:2});
  assert.deepEqual(db.list(),[]);
  await assert.rejects(checkPilot('https://pilot.example/caja'),/sin ruta ni credenciales/);
  await assert.rejects(checkPilot('https://usr:secret@pilot.example/'),/sin ruta ni credenciales/);
