@@ -8,7 +8,7 @@ import {quote,DELIVERY_MINOR,validRequestId,operationalStatus,fulfillmentTargets
 import {openStore} from './store.mjs';
 import {makeStripeRefunds} from './refunds.mjs';
 import {makeOperatorAuth} from './operators-auth.mjs';
-import {validZernio,processZernio,startZernioOutbox,isZernioPilotReady,validZernioEnvelope} from './instagram.mjs';
+import {validZernio,processZernio,startZernioOutbox,isZernioPilotReady,validZernioEnvelope,instagramReplyPrefix} from './instagram.mjs';
 const urls={'/caja':['index.html','text/html; charset=utf-8'],'/':['index.html','text/html; charset=utf-8'],'/app.mjs':['app.mjs','text/javascript; charset=utf-8'],'/style.css':['style.css','text/css; charset=utf-8'],'/brand/garden-waffles.png':['brand/garden-waffles.png','image/png']};
 const menuPhotos={
  fresa:['fresa-y-crema','Waffle con fresas y crema'],
@@ -35,8 +35,8 @@ const digest=x=>createHash('sha256').update(x).digest();
 const same=(a,b)=>typeof a==='string'&&typeof b==='string'&&timingSafeEqual(digest(a),digest(b));
 const stripeSessionId=id=>typeof id==='string'&&/^cs_test_[a-zA-Z0-9_]+$/.test(id);
 const checkoutStatus=o=>o.payment==='cash'?(o.cash_received?'cash_received':'cash_due'):o.payment==='paid'?'paid':o.checkout_state||'open';
-const remoteCash=o=>['web','whatsapp'].includes(o.source)&&o.payment==='cash';
-const publicOrder=o=>({folio:o.folio,payment:o.payment,total:o.total_minor,source:o.source,created:o.created,fulfillment:o.fulfillment,fulfillmentStatus:operationalStatus(o),...(o.source==='web'||o.source==='whatsapp'?{checkoutStatus:checkoutStatus(o)}:{})});
+const remoteCash=o=>['web','whatsapp','instagram'].includes(o.source)&&o.payment==='cash';
+const publicOrder=o=>({folio:o.folio,payment:o.payment,total:o.total_minor,source:o.source,created:o.created,fulfillment:o.fulfillment,fulfillmentStatus:operationalStatus(o),...(o.source==='web'||remoteCash(o)?{checkoutStatus:checkoutStatus(o)}:{})});
 const CHECKOUT_RETRY_WINDOW_MS=23*3600*1000;
 async function jsonBody(req,max=32*1024){
  const chunks=[];let len=0;
@@ -59,10 +59,12 @@ function googlePickupEmbed(value){
   return u.origin==='https://www.google.com'&&u.pathname==='/maps/embed'&&!u.username&&!u.password&&!u.hash&&u.searchParams.has('pb')&&[...u.searchParams.keys()].every(k=>k==='pb')?u.href:'';
  }catch{return '';}
 }
-export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site='',pickupAddress='',pickupMapEmbed='',fetcher=fetch,zernio={},zernioWhatsApp={},cashNow=Date.now,printToken='',printNow=Date.now,webCash=false}){
+export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site='',pickupAddress='',pickupMapEmbed='',fetcher=fetch,zernio={},zernioWhatsApp={},instagramOrderQA=false,instagramPrintQA=false,cashNow=Date.now,printToken='',printNow=Date.now,webCash=false}){
  const mapEmbed=pickupAddress.trim()?googlePickupEmbed(pickupMapEmbed):'';
  const canStripe=/^(?:sk|rk)_test_/.test(stripeKey)&&/^whsec_/.test(webhookSecret)&&/^https:\/\/[^/]+$/.test(site);
  const igReady=isZernioPilotReady(zernio);
+ const igOrderReady=igReady&&instagramOrderQA===true;
+ const igPrintReady=igOrderReady&&instagramPrintQA===true;
  const waReady=isZernioPilotReady(zernioWhatsApp)&&zernioWhatsApp.accountId!==zernio.accountId;
  const auth=makeOperatorAuth({operatorKey,site});
  const attempts=new Map();
@@ -74,7 +76,7 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
  const stockStatus=o=>{const status=db.inventory.state(o.request_id);return status==='open'?'untracked':status;};
  const printable=id=>{
   const o=db.get(id);
-  if(!o||stockStatus(o)==='hold')return false;
+  if(!o||stockStatus(o)==='hold'||o.source==='instagram'&&!igOrderReady)return false;
   return o.source==='pos'&&o.payment==='cash'||(o.source==='web'&&o.payment==='paid'||remoteCash(o))&&operationalStatus(o)==='received'
    &&!['full','pending'].includes(refunds.summary(o).refundStatus);
  };
@@ -154,7 +156,7 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
     if(!printOn)throw err(503,'Impresión automática no habilitada.');
     if(!same(req.headers.authorization,'Bearer '+printToken))throw err(401,'Acceso de impresora no autorizado.');
     if(p.endsWith('/claim')){
-     const now=printNow(),job=db.zTransaction(()=>db.print.claim(now,printable));
+     const now=printNow(),job=db.zTransaction(()=>db.print.claim(now,printable,{allowInstagram:igPrintReady}));
      printSeen=now;return respond(200,{job});
     }
     if(!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type']??''))throw err(415,'Se espera JSON.');
@@ -178,6 +180,7 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
     const reservation=db.zTransaction(()=>{
      const current=db.get(o.request_id);
      if(operationalStatus(current)==='awaiting_payment')throw err(409,'El pedido aún no tiene pago confirmado.',{code:'print_unpaid'});
+     if(current.source==='instagram'&&!igPrintReady)throw err(409,'La impresión de prueba de Instagram no está habilitada.',{code:'instagram_print_qa_disabled'});
      if(stockStatus(current)==='hold')throw err(409,'El pedido está retenido por falta de ingredientes.',{code:'inventory_hold'});
      if(current.source==='web'&&['full','pending'].includes(refunds.summary(current).refundStatus))throw err(409,'El pedido está retenido por un reembolso.',{code:'fulfillment_refund_hold'});
      return db.print.reserveManual(current.request_id,printNow());
@@ -323,7 +326,7 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
     const {body,raw}=await jsonBody(req,128*1024);
     if(!validZernio(raw,req.headers['x-zernio-signature'],config.secret))throw err(401,'Firma Zernio no válida.');
     if(!validZernioEnvelope(body,req.headers))throw err(400,'Encabezados Zernio inválidos.');
-    return respond(200,{ok:true,...processZernio({db,body,...config,platform:whatsapp?'whatsapp':'instagram',onWhatsAppConfirmed:printIfReady})});
+    return respond(200,{ok:true,...processZernio({db,body,...config,platform:whatsapp?'whatsapp':'instagram',instagramOrderQA:!whatsapp&&igOrderReady,onOrderConfirmed:printIfReady})});
    }
    if(m==='POST'&&p==='/webhooks/stripe'){
     const {body,raw}=await jsonBody(req,128*1024);
@@ -395,13 +398,13 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
    return respond(404,{error:'Ruta no encontrada.'});
   }catch(e){return respond(e.status??500,{error:e.status?e.message:'No se pudo completar la solicitud.',...(e.code&&e.status?{code:e.code}:{}),...(e.folio&&e.status?{folio:e.folio}:{})});}
  });
- const stops=[...(igReady?[zernio]:[]),...(waReady?[zernioWhatsApp]:[])].map(config=>startZernioOutbox({db,apiKey:config.apiKey,accountId:config.accountId,fetcher}));
+ const stops=[...(igReady?[{...zernio,eventPrefix:instagramReplyPrefix(zernio)}]:[]),...(waReady?[zernioWhatsApp]:[])].map(config=>startZernioOutbox({db,apiKey:config.apiKey,accountId:config.accountId,eventPrefix:config.eventPrefix,fetcher}));
  const stop=()=>stops.forEach(fn=>fn());
  app.once('close',stop);return app;
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  const db=openStore(process.env.GW_DB_PATH||'./data/garden.sqlite');
- const app=makeServer({db,operatorKey:process.env.GW_OPERATOR_KEY,stripeKey:process.env.GW_STRIPE_TEST_KEY,webhookSecret:process.env.GW_STRIPE_WEBHOOK_SECRET,site:process.env.GW_PUBLIC_URL,pickupAddress:process.env.GW_PICKUP_ADDRESS,pickupMapEmbed:process.env.GW_PICKUP_MAP_EMBED_URL,printToken:process.env.GW_KITCHEN_PRINT_TOKEN,webCash:process.env.GW_WEB_CASH==='1',zernio:{secret:process.env.GW_ZERNIO_WEBHOOK_SECRET,apiKey:process.env.GW_ZERNIO_API_KEY,accountId:process.env.GW_ZERNIO_ACCOUNT_ID,profileId:process.env.GW_ZERNIO_PROFILE_ID,allowedSender:process.env.GW_ZERNIO_TEST_SENDER_ID},zernioWhatsApp:{secret:process.env.GW_ZERNIO_WA_WEBHOOK_SECRET,apiKey:process.env.GW_ZERNIO_WA_API_KEY,accountId:process.env.GW_ZERNIO_WA_ACCOUNT_ID,profileId:process.env.GW_ZERNIO_WA_PROFILE_ID,allowedSender:process.env.GW_ZERNIO_WA_TEST_SENDER_ID}});
+ const app=makeServer({db,operatorKey:process.env.GW_OPERATOR_KEY,stripeKey:process.env.GW_STRIPE_TEST_KEY,webhookSecret:process.env.GW_STRIPE_WEBHOOK_SECRET,site:process.env.GW_PUBLIC_URL,pickupAddress:process.env.GW_PICKUP_ADDRESS,pickupMapEmbed:process.env.GW_PICKUP_MAP_EMBED_URL,printToken:process.env.GW_KITCHEN_PRINT_TOKEN,webCash:process.env.GW_WEB_CASH==='1',instagramOrderQA:process.env.GW_ZERNIO_IG_ORDER_QA==='1',instagramPrintQA:process.env.GW_ZERNIO_IG_PRINT_QA==='1',zernio:{secret:process.env.GW_ZERNIO_WEBHOOK_SECRET,apiKey:process.env.GW_ZERNIO_API_KEY,accountId:process.env.GW_ZERNIO_ACCOUNT_ID,profileId:process.env.GW_ZERNIO_PROFILE_ID,allowedSender:process.env.GW_ZERNIO_TEST_SENDER_ID},zernioWhatsApp:{secret:process.env.GW_ZERNIO_WA_WEBHOOK_SECRET,apiKey:process.env.GW_ZERNIO_WA_API_KEY,accountId:process.env.GW_ZERNIO_WA_ACCOUNT_ID,profileId:process.env.GW_ZERNIO_WA_PROFILE_ID,allowedSender:process.env.GW_ZERNIO_WA_TEST_SENDER_ID}});
  app.listen(Number(process.env.PORT||3000),'0.0.0.0',()=>console.log('Garden Waffle listo'));
  process.once('SIGTERM',()=>app.close(()=>{db.close();process.exit(0);}));
 }

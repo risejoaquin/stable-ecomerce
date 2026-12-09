@@ -106,7 +106,7 @@ export function makeInventory(db,products=()=>catalog){
  function settle(order){
   const plan=planById.get(order.request_id);
   if(!plan||plan.state==='deducted')return;
-  if(!(order.source==='web'&&['paid','cash'].includes(order.payment)||['pos','whatsapp'].includes(order.source)&&order.payment==='cash'))return;
+  if(!(order.source==='web'&&['paid','cash'].includes(order.payment)||['pos','whatsapp','instagram'].includes(order.source)&&order.payment==='cash'))return;
   const parts=JSON.parse(plan.requirements);
   if(shortages(parts).length){
    // A paid order remains paid, but the whole stock deduction waits for operator review.

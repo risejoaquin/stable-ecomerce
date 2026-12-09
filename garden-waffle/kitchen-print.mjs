@@ -35,12 +35,12 @@ export function makeKitchenPrint(db){
    if(state==='queued'||state==='review')mark.run('manual',id);
    return {blocked:false,state};
   },
-  claim(now,eligible){
+  claim(now,eligible,{allowInstagram=true}={}){
    db.prepare(`UPDATE gw_kitchen_print_jobs SET state='review'
     WHERE (state='sending' AND deadline<=?) OR (state='queued' AND created<=?)`).run(now,now-freshMs);
    const next=db.prepare(`SELECT j.order_id,o.folio,o.fulfillment,o.source,o.payment,o.total_minor,o.payload
     FROM gw_kitchen_print_jobs j JOIN gw_orders o ON o.request_id=j.order_id
-    WHERE j.state='queued' ORDER BY j.created,j.rowid LIMIT 50`).all();
+    WHERE j.state='queued' AND (?=1 OR o.source<>'instagram') ORDER BY j.created,j.rowid LIMIT 50`).all(allowInstagram?1:0);
    for(const row of next){
     const lease=randomUUID();
     if(!eligible(row.order_id)){mark.run('review',row.order_id);continue;}
@@ -53,7 +53,7 @@ export function makeKitchenPrint(db){
      ...data.lines.flatMap(l=>[l.quantity+' x '+display(l.name),money(l.unit*l.quantity)]),
      'Total: '+money(row.total_minor),'Efectivo: '+money(data.cash),'Cambio: '+money(data.change)
     ]:[
-     'Garden Waffles',...(row.source==='whatsapp'?['COMANDA PRUEBA · WHATSAPP','NO PREPARAR','Efectivo por cobrar: '+money(row.total_minor)]:row.payment==='cash'?['COMANDA · PAGO EN EFECTIVO','Cobrar: '+money(row.total_minor)]:['COMANDA SIMULADA','NO PREPARAR']),folio,
+     'Garden Waffles',...(['whatsapp','instagram'].includes(row.source)?['COMANDA PRUEBA · '+row.source.toUpperCase(),'NO PREPARAR','Efectivo por cobrar: '+money(row.total_minor)]:row.payment==='cash'?['COMANDA · PAGO EN EFECTIVO','Cobrar: '+money(row.total_minor)]:['COMANDA SIMULADA','NO PREPARAR']),folio,
      row.fulfillment==='delivery'?'ENTREGA A DOMICILIO':'RECOGER',
      ...data.lines.map(l=>l.quantity+' x '+display(l.name))
     ];

@@ -146,9 +146,9 @@ export function openStore(path){
   zSaveDraft(k,token,sent,expires,data){db.prepare('INSERT INTO gw_ig_draft VALUES(?,?,?,?,?,NULL) ON CONFLICT(k) DO UPDATE SET token=excluded.token,sent=excluded.sent,expires=excluded.expires,data=excluded.data,folio=NULL').run(k,token,sent,expires,JSON.stringify(data));},
   zConfirm(k,folio,sent){db.prepare('UPDATE gw_ig_draft SET folio=?,sent=? WHERE k=?').run(folio,sent,k);},
   zQueue(event,account,conversation,reply,expires){db.prepare("INSERT INTO gw_ig_outbox VALUES(?,?,?,?,?,'pending')").run(event,account,conversation,reply,expires);},
-  zTake(now,account=null){
+  zTake(now,account=null,eventPrefix=null){
    db.prepare("UPDATE gw_ig_outbox SET status='expired',reply='' WHERE status='pending' AND expires<=?").run(now);
-   return db.prepare("UPDATE gw_ig_outbox SET status='sending' WHERE event=(SELECT event FROM gw_ig_outbox WHERE status='pending' AND expires>? AND (? IS NULL OR account=?) ORDER BY rowid LIMIT 1) RETURNING event,account,conversation,reply").get(now,account,account);
+   return db.prepare("UPDATE gw_ig_outbox SET status='sending' WHERE event=(SELECT event FROM gw_ig_outbox WHERE status='pending' AND expires>? AND (? IS NULL OR account=?) AND (? IS NULL OR substr(event,1,length(?))=?) ORDER BY rowid LIMIT 1) RETURNING event,account,conversation,reply").get(now,account,account,eventPrefix,eventPrefix,eventPrefix);
   },
   zMark(event,status){db.prepare("UPDATE gw_ig_outbox SET status=?,reply='' WHERE event=?").run(status,event);},
   ok:()=>db.prepare('SELECT 1 ok').get().ok===1,
