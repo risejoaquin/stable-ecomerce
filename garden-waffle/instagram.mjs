@@ -6,13 +6,14 @@ const trim=(s,n)=>s.trim().replace(/\s+/g,' ').slice(0,n);
 const mx=s=>formatCurrency(fromMinorUnits(s));
 const pilotId=value=>typeof value==='string'&&/^[A-Za-z0-9:_-]{1,180}$/.test(value);
 const eventId=value=>typeof value==='string'&&/^[!-~]{1,180}$/.test(value);
-const scopedConfig=({profileId,accountId,allowedSender}={})=>[profileId,accountId,allowedSender].every(pilotId);
+const scopedConfig=({profileId,accountId,allowedSender,allowedConversation}={},platform='instagram')=>
+ pilotId(accountId)&&(platform==='instagram'&&pilotId(allowedConversation)||[profileId,allowedSender].every(pilotId));
 // Old queued replies or replies for a previous tester cannot leave the IG pilot.
-export function instagramReplyPrefix({profileId,accountId,allowedSender}){
- return 'instagram-qa:'+createHash('sha256').update(JSON.stringify([profileId,accountId,allowedSender])).digest('hex')+':';
+export function instagramReplyPrefix({profileId,accountId,allowedSender,allowedConversation}){
+ return 'instagram-qa:'+createHash('sha256').update(JSON.stringify([profileId,accountId,allowedSender,...(allowedConversation?[allowedConversation]:[])])).digest('hex')+':';
 }
-export function isZernioPilotReady(config={}){
- return scopedConfig(config)&&typeof config.apiKey==='string'&&Boolean(config.apiKey.trim())&&
+export function isZernioPilotReady(config={},platform='instagram'){
+ return scopedConfig(config,platform)&&typeof config.apiKey==='string'&&Boolean(config.apiKey.trim())&&
   typeof config.secret==='string'&&config.secret.length>=20&&Boolean(config.secret.trim());
 }
 export function validZernioEnvelope(body,headers){
@@ -49,16 +50,16 @@ const hasCashAgreement=text=>{
  const payments=text.split(/\n|;/).map(s=>simplify(s)).filter(s=>/^pago\s*:/.test(s));
  return payments.length===1&&/^pago\s*:\s*efectivo$/.test(payments[0]);
 };
-export function processZernio({db,body,profileId,accountId,allowedSender,now=Date.now(),platform='instagram',instagramOrderQA=false,onOrderConfirmed=()=>{}}){
+export function processZernio({db,body,profileId,accountId,allowedSender,allowedConversation,now=Date.now(),platform='instagram',instagramOrderQA=false,onOrderConfirmed=()=>{}}){
  if(!['instagram','whatsapp'].includes(platform))return {ignored:true};
  const whatsapp=platform==='whatsapp',acceptOrders=whatsapp||instagramOrderQA===true,instruction=acceptOrders?cashForm:menuOnly;
- if(!scopedConfig({profileId,accountId,allowedSender}))return {ignored:true};
+ if(!scopedConfig({profileId,accountId,allowedSender,allowedConversation},platform))return {ignored:true};
  if(body?.event==='webhook.test'||body?.test===true)return {ignored:true};
  const m=body?.message,a=body?.account,providerEvent=body?.id;
- if(body?.event!=='message.received'||m?.direction!=='incoming'||m?.platform!==platform||a?.accountId!==accountId||a?.profileId!==profileId||body?.metadata?.standby||!eventId(providerEvent))return {ignored:true};
+ if(body?.event!=='message.received'||m?.direction!=='incoming'||m?.platform!==platform||a?.accountId!==accountId||(profileId&&a?.profileId!==profileId)||body?.metadata?.standby||!eventId(providerEvent))return {ignored:true};
  const event=whatsapp?'whatsapp:'+providerEvent:providerEvent;
  const conv=m.conversationId,sender=m.sender?.id,text=short(m.text,1600),sent=Date.parse(m.sentAt);
- if(!pilotId(conv)||sender!==allowedSender||!text||!Number.isFinite(sent)||sent<now-86300000||sent>now+60000)return {ignored:true};
+ if(!pilotId(conv)||!pilotId(sender)||(allowedSender&&sender!==allowedSender)||(!whatsapp&&allowedConversation&&conv!==allowedConversation)||!text||!Number.isFinite(sent)||sent<now-86300000||sent>now+60000)return {ignored:true};
  const key=createHash('sha256').update(JSON.stringify([whatsapp?'whatsapp':'instagram-order-qa-v1',profileId,accountId,conv,sender])).digest('hex'),menu=db.catalog().filter(p=>!p.hidden&&p.kind!=='topping'),parsed=parseInstagram(text,menu);
  if(parsed.action==='ignore')return {ignored:true};
  return db.zTransaction(()=>{
@@ -105,7 +106,7 @@ export function processZernio({db,body,profileId,accountId,allowedSender,now=Dat
    db.zConfirm(key,ord.folio,sent);
    response='Pedido de prueba confirmado. Folio '+ord.folio.slice(0,8).toUpperCase()+'. Total '+mx(q.total)+'. Efectivo por cobrar al recibir; no se hizo un cargo en línea.';
   }
-  const outboxId=whatsapp?event:instagramReplyPrefix({profileId,accountId,allowedSender})+event;
+  const outboxId=whatsapp?event:instagramReplyPrefix({profileId,accountId,allowedSender,allowedConversation})+event;
   db.zQueue(outboxId,accountId,conv,response,Math.min(now+1800000,sent+86300000));
   return {queued:true};
  });
