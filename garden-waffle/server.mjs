@@ -65,7 +65,7 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
  const igReady=isZernioPilotReady(zernio);
  const igOrderReady=igReady&&instagramOrderQA===true;
  const igPrintReady=igOrderReady&&instagramPrintQA===true;
- const waReady=isZernioPilotReady(zernioWhatsApp)&&zernioWhatsApp.accountId!==zernio.accountId;
+ const waReady=isZernioPilotReady(zernioWhatsApp,'whatsapp')&&zernioWhatsApp.accountId!==zernio.accountId;
  const auth=makeOperatorAuth({operatorKey,site});
  const attempts=new Map();
  const printOn=/^[a-f\d]{64}$/i.test(printToken);
@@ -404,7 +404,7 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  const db=openStore(process.env.GW_DB_PATH||'./data/garden.sqlite');
- const app=makeServer({db,operatorKey:process.env.GW_OPERATOR_KEY,stripeKey:process.env.GW_STRIPE_TEST_KEY,webhookSecret:process.env.GW_STRIPE_WEBHOOK_SECRET,site:process.env.GW_PUBLIC_URL,pickupAddress:process.env.GW_PICKUP_ADDRESS,pickupMapEmbed:process.env.GW_PICKUP_MAP_EMBED_URL,printToken:process.env.GW_KITCHEN_PRINT_TOKEN,webCash:process.env.GW_WEB_CASH==='1',instagramOrderQA:process.env.GW_ZERNIO_IG_ORDER_QA==='1',instagramPrintQA:process.env.GW_ZERNIO_IG_PRINT_QA==='1',zernio:{secret:process.env.GW_ZERNIO_WEBHOOK_SECRET,apiKey:process.env.GW_ZERNIO_API_KEY,accountId:process.env.GW_ZERNIO_ACCOUNT_ID,profileId:process.env.GW_ZERNIO_PROFILE_ID,allowedSender:process.env.GW_ZERNIO_TEST_SENDER_ID},zernioWhatsApp:{secret:process.env.GW_ZERNIO_WA_WEBHOOK_SECRET,apiKey:process.env.GW_ZERNIO_WA_API_KEY,accountId:process.env.GW_ZERNIO_WA_ACCOUNT_ID,profileId:process.env.GW_ZERNIO_WA_PROFILE_ID,allowedSender:process.env.GW_ZERNIO_WA_TEST_SENDER_ID}});
+ const app=makeServer({db,operatorKey:process.env.GW_OPERATOR_KEY,stripeKey:process.env.GW_STRIPE_TEST_KEY,webhookSecret:process.env.GW_STRIPE_WEBHOOK_SECRET,site:process.env.GW_PUBLIC_URL,pickupAddress:process.env.GW_PICKUP_ADDRESS,pickupMapEmbed:process.env.GW_PICKUP_MAP_EMBED_URL,printToken:process.env.GW_KITCHEN_PRINT_TOKEN,webCash:process.env.GW_WEB_CASH==='1',instagramOrderQA:process.env.GW_ZERNIO_IG_ORDER_QA==='1',instagramPrintQA:process.env.GW_ZERNIO_IG_PRINT_QA==='1',zernio:{secret:process.env.GW_ZERNIO_WEBHOOK_SECRET,apiKey:process.env.GW_ZERNIO_API_KEY,accountId:process.env.GW_ZERNIO_ACCOUNT_ID,profileId:process.env.GW_ZERNIO_PROFILE_ID,allowedSender:process.env.GW_ZERNIO_TEST_SENDER_ID,allowedConversation:process.env.GW_ZERNIO_TEST_CONVERSATION_ID},zernioWhatsApp:{secret:process.env.GW_ZERNIO_WA_WEBHOOK_SECRET,apiKey:process.env.GW_ZERNIO_WA_API_KEY,accountId:process.env.GW_ZERNIO_WA_ACCOUNT_ID,profileId:process.env.GW_ZERNIO_WA_PROFILE_ID,allowedSender:process.env.GW_ZERNIO_WA_TEST_SENDER_ID}});
  app.listen(Number(process.env.PORT||3000),'0.0.0.0',()=>console.log('Garden Waffle listo'));
  process.once('SIGTERM',()=>app.close(()=>{db.close();process.exit(0);}));
 }
