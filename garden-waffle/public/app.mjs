@@ -306,7 +306,7 @@ if(!isStore){document.title='Garden Waffle · Caja y pedidos';void startOperator
 async function startOperators() {
  const login=$('operator-login'),panel=$('operator-panel'),authMessage=$('auth-message'),cashier=$('cashier');
  const posMessage=$('pos-message'),crmMessage=$('crm-message'),cash=$('cash'),save=$('save-sale'),reload=$('recent');
- const labels={web:'Web',pos:'Caja',instagram:'Instagram'},payments={paid:'Pagado',unpaid:'Pendiente',cash:'Efectivo',refunded:'Reembolsado'};
+ const labels={web:'Web',pos:'Caja',instagram:'Instagram',whatsapp:'WhatsApp'},payments={paid:'Pagado',unpaid:'Pendiente',cash:'Efectivo',refunded:'Reembolsado'};
  const refundLabels={none:'Sin reembolso',partial:'Reembolso parcial',full:'Reembolso total',pending:'Reembolso en proceso',failed:'Reembolso fallido',submitting:'Enviando',requires_action:'Requiere acción',succeeded:'Completado',canceled:'Cancelado'};
  const posCart=new Map(),quickButtons=new Map(),refundAttempts=new Map(),refundLocks=new Set(),fulfillmentLocks=new Set();
  const kitchenMessage=$('kitchen-message'),inventoryMessage=$('inventory-message');
@@ -490,9 +490,9 @@ async function startOperators() {
  function showShop(state){
   if(typeof state!=='boolean')return;
   shopState=state;shopToggle.hidden=false;
-  shopToggle.textContent=state?'Pausar pedidos web':'Reanudar pedidos web';
+  shopToggle.textContent=state?'Pausar pedidos web y WhatsApp':'Reanudar pedidos web y WhatsApp';
   shopStatus.setAttribute('data-state',state?'open':'paused');
-  shopStatus.textContent=state?'Recibiendo pedidos web.':'Nuevos pedidos web en pausa. Los anteriores se siguen atendiendo.';
+  shopStatus.textContent=state?'Recibiendo pedidos web. WhatsApp usa la misma pausa si está conectado.':'Nuevos pedidos web en pausa. WhatsApp también se pausa. Los anteriores se siguen atendiendo.';
  }
  async function refreshOperatorSummary(epoch){
   void refreshLowStock(epoch);
@@ -505,14 +505,14 @@ async function startOperators() {
  }
  shopToggle.addEventListener('click',async()=>{
   if(!active||shopBusy||shopState===null)return;
-  if(shopState&&!window.confirm('¿Pausar nuevos pedidos web? Los pedidos que ya entraron se siguen atendiendo.'))return;
+  if(shopState&&!window.confirm('¿Pausar nuevos pedidos web y WhatsApp? Los pedidos que ya entraron se siguen atendiendo.'))return;
   const epoch=version;shopBusy=true;shopToggle.disabled=true;
   try{const v=await api('/api/operators/shop',{body:{ordersOpen:!shopState}});if(active&&epoch===version)showShop(v.ordersOpen);}
   catch(error){if(active&&epoch===version){shopStatus.removeAttribute('data-state');shopStatus.textContent='No se confirmó el cambio. Actualiza Pedidos para verificar si la tienda está abierta.';shopState=null;shopToggle.hidden=true;}}
   finally{shopBusy=false;shopToggle.disabled=false;}
  });
 
- const paymentLabel=o=>o.source==='web'&&checkoutLabels[o.checkoutStatus]?checkoutLabels[o.checkoutStatus]:(payments[o.payment]??o.payment);
+ const paymentLabel=o=>['web','whatsapp'].includes(o.source)&&checkoutLabels[o.checkoutStatus]?checkoutLabels[o.checkoutStatus]:(payments[o.payment]??o.payment);
  const date=v=>new Date(v).toLocaleString('es-MX',{timeZone:'America/Hermosillo',dateStyle:'medium',timeStyle:'short'});
  const short=v=>v.slice(0,8).toUpperCase();
  function cents(raw) {
@@ -578,7 +578,7 @@ async function startOperators() {
   return step>=0?sequence[step+1]??null:null;
  }
  function isInventoryHold(order){return order.inventoryStatus==='hold'&&!['full','pending'].includes(order.refundStatus);}
- function comandaRows(order){return [el('h3','Garden Waffle'),el('p',order.checkoutStatus==='cash_due'?'EFECTIVO POR COBRAR · '+money(order.total):order.checkoutStatus==='cash_received'?'EFECTIVO RECIBIDO':'COMANDA SIMULADA · NO PREPARAR'),el('p','Folio: '+short(order.folio)),el('p',order.fulfillment==='delivery'?'ENTREGA A DOMICILIO':'RECOGER'),...(order.details?.lines??[]).map(l=>row(l.name,'× '+l.quantity))];}
+ function comandaRows(order){return [el('h3','Garden Waffle'),el('p',order.source==='whatsapp'?'COMANDA PRUEBA · WHATSAPP · NO PREPARAR · '+checkoutLabels[order.checkoutStatus]+' '+money(order.total):order.checkoutStatus==='cash_due'?'EFECTIVO POR COBRAR · '+money(order.total):order.checkoutStatus==='cash_received'?'EFECTIVO RECIBIDO':'COMANDA SIMULADA · NO PREPARAR'),el('p','Folio: '+short(order.folio)),el('p',order.fulfillment==='delivery'?'ENTREGA A DOMICILIO':'RECOGER'),...(order.details?.lines??[]).map(l=>row(l.name,'× '+l.quantity))];}
  const kitchenPrintLabels={queued:'Ticket pendiente de enviar',sending:'Enviando a la impresora',spooled:'Enviado a Windows. Verifica el papel.',review:'Revisa la impresora antes de reimprimir',manual:'Impresión manual seleccionada'};
  function showPrintConnection(state){
   const messages={disabled:'Impresión automática desactivada. El botón Imprimir sigue disponible.',offline:'Conector de Windows sin conexión. Puedes imprimir manualmente.',connected:'Conector de Windows conectado.'};
@@ -619,7 +619,7 @@ async function startOperators() {
   void checkPrinter();
  }
  async function printOrderManual(order,rows,message){
-  if(order.source==='web'||order.source==='pos'&&order.printStatus){
+  if(['web','whatsapp'].includes(order.source)||order.source==='pos'&&order.printStatus){
    const epoch=version;
    let result;
    try{result=await api('/api/operators/orders/'+encodeURIComponent(order.folio)+'/print-manual',{body:{}});}
@@ -656,7 +656,7 @@ async function startOperators() {
     const parts=o.details?.lines??[];
     const quantity=parts.reduce((count,l)=>count+l.quantity,0);
     const card=el('article','','kitchen-card');
-    card.append(el('strong','Folio '+short(o.folio)),el('p',o.source==='web'&&o.payment==='cash'?paymentLabel(o):o.payment==='cash'?'Pagado en efectivo':'Pagado en línea','kitchen-paid'),el('p',(labels[o.source]??'Otro canal')+' · '+(o.fulfillment==='delivery'?'Entrega':'Recoger')+' · '+quantity+' pz'),el('p',held?'Retenido. Faltan ingredientes.':fulfillmentLabels[o.fulfillmentStatus],'stock-state'));
+    card.append(el('strong','Folio '+short(o.folio)),el('p',['web','whatsapp'].includes(o.source)&&o.payment==='cash'?paymentLabel(o):o.payment==='cash'?'Pagado en efectivo':'Pagado en línea','kitchen-paid'),el('p',(labels[o.source]??'Otro canal')+' · '+(o.fulfillment==='delivery'?'Entrega':'Recoger')+' · '+quantity+' pz'),el('p',held?'Retenido. Faltan ingredientes.':fulfillmentLabels[o.fulfillmentStatus],'stock-state'));
     for(const line of parts)card.append(el('p',line.quantity+' × '+line.name));
     if(o.checkoutStatus==='cash_due'&&['ready_pickup','out_for_delivery'].includes(o.fulfillmentStatus))card.append(cashConfirmButton(o));
     if(next){const advance=button(next==='preparing'?'Empezar a preparar':actions[next],()=>updateFulfillment(o,next,advance));advance.disabled=fulfillmentLocks.has(o.folio)||next==='completed'&&o.checkoutStatus==='cash_due';card.append(advance);}
@@ -719,7 +719,7 @@ async function startOperators() {
  }
  function shownOrders(){
   const search=$('crm-search').value.trim().toLocaleLowerCase('es-MX'),source=$('crm-source').value,payment=$('crm-pay').value,stage=$('crm-stage').value;
-  return orders.filter(o=>(!source||o.source===source)&&(!payment||(labels[o.source]&&o.source==='web'&&checkoutLabels[payment]?o.checkoutStatus===payment||(payment==='paid'&&o.payment==='paid'):o.payment===payment||(payment==='refunded'&&o.refundStatus==='full')))
+  return orders.filter(o=>(!source||o.source===source)&&(!payment||(labels[o.source]&&['web','whatsapp'].includes(o.source)&&checkoutLabels[payment]?o.checkoutStatus===payment||(payment==='paid'&&o.payment==='paid'):o.payment===payment||(payment==='refunded'&&o.refundStatus==='full')))
    &&(!stage||o.fulfillmentStatus===stage)&&(!search||[o.folio,o.details?.name].some(v=>String(v??'').toLocaleLowerCase('es-MX').includes(search))));
  }
  function renderOrders(){

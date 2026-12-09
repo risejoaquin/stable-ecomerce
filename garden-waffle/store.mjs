@@ -5,18 +5,37 @@ import {catalog as baseCatalog} from './domain.mjs';
 import {kitchenPrintSchema,makeKitchenPrint} from './kitchen-print.mjs';
 import {inventorySchema,makeInventory} from './inventory.mjs';
 import {cashReconciliationSchema,makeCashRegister} from './cash-reconciliation.mjs';
-export function openStore(path){
- if(path!==':memory:')mkdirSync(dirname(path),{recursive:true});
- const db=new DatabaseSync(path);
- db.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;
- CREATE TABLE IF NOT EXISTS gw_orders(
+const ordersDefinition=name=>`CREATE TABLE ${name}(
   request_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, folio TEXT UNIQUE NOT NULL,
-  created TEXT NOT NULL, source TEXT NOT NULL CHECK (source IN ('web','pos','instagram')),
+  created TEXT NOT NULL, source TEXT NOT NULL CHECK (source IN ('web','pos','instagram','whatsapp')),
   payment TEXT NOT NULL CHECK(payment IN ('unpaid','paid','cash')),
   fulfillment TEXT NOT NULL, total_minor INTEGER NOT NULL,
   payload TEXT NOT NULL, stripe_session TEXT UNIQUE
-
- );
+ );`;
+function migrateWhatsAppSource(db){
+ const old=db.prepare("SELECT sql FROM sqlite_schema WHERE type='table' AND name='gw_orders'").get();
+ if(!old||old.sql.includes("'whatsapp'"))return;
+ // Rebuild only the parent table; existing references continue to point at gw_orders.
+ db.exec('PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE;');
+ try {
+  db.exec(ordersDefinition('gw_orders_wa_next')+`
+   INSERT INTO gw_orders_wa_next (request_id,fingerprint,folio,created,source,payment,fulfillment,total_minor,payload,stripe_session)
+   SELECT request_id,fingerprint,folio,created,source,payment,fulfillment,total_minor,payload,stripe_session FROM gw_orders;
+   DROP TABLE gw_orders;
+   ALTER TABLE gw_orders_wa_next RENAME TO gw_orders;
+  `);
+  if(db.prepare('PRAGMA foreign_key_check').get())throw new Error('No se pudo verificar la migración de pedidos.');
+  db.exec('COMMIT');
+ } catch(error){db.exec('ROLLBACK');throw error;}
+ finally{db.exec('PRAGMA foreign_keys=ON');}
+}
+export function openStore(path){
+ if(path!==':memory:')mkdirSync(dirname(path),{recursive:true});
+ const db=new DatabaseSync(path);
+ db.exec('PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;');
+ try{migrateWhatsAppSource(db);}catch(error){db.close();throw error;}
+ db.exec(`
+ ${ordersDefinition('IF NOT EXISTS gw_orders')}
  ${inventorySchema}
  ${kitchenPrintSchema}
  ${cashReconciliationSchema}
@@ -127,9 +146,9 @@ export function openStore(path){
   zSaveDraft(k,token,sent,expires,data){db.prepare('INSERT INTO gw_ig_draft VALUES(?,?,?,?,?,NULL) ON CONFLICT(k) DO UPDATE SET token=excluded.token,sent=excluded.sent,expires=excluded.expires,data=excluded.data,folio=NULL').run(k,token,sent,expires,JSON.stringify(data));},
   zConfirm(k,folio,sent){db.prepare('UPDATE gw_ig_draft SET folio=?,sent=? WHERE k=?').run(folio,sent,k);},
   zQueue(event,account,conversation,reply,expires){db.prepare("INSERT INTO gw_ig_outbox VALUES(?,?,?,?,?,'pending')").run(event,account,conversation,reply,expires);},
-  zTake(now){
+  zTake(now,account=null){
    db.prepare("UPDATE gw_ig_outbox SET status='expired',reply='' WHERE status='pending' AND expires<=?").run(now);
-   return db.prepare("UPDATE gw_ig_outbox SET status='sending' WHERE event=(SELECT event FROM gw_ig_outbox WHERE status='pending' AND expires>? ORDER BY rowid LIMIT 1) RETURNING event,account,conversation,reply").get(now);
+   return db.prepare("UPDATE gw_ig_outbox SET status='sending' WHERE event=(SELECT event FROM gw_ig_outbox WHERE status='pending' AND expires>? AND (? IS NULL OR account=?) ORDER BY rowid LIMIT 1) RETURNING event,account,conversation,reply").get(now,account,account);
   },
   zMark(event,status){db.prepare("UPDATE gw_ig_outbox SET status=?,reply='' WHERE event=?").run(status,event);},
   ok:()=>db.prepare('SELECT 1 ok').get().ok===1,

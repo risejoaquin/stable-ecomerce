@@ -35,7 +35,7 @@ const fulfillmentPaths=Object.freeze({
 });
 export const fulfillmentTargets=Object.freeze(['preparing','ready_pickup','out_for_delivery','completed']);
 export function operationalStatus(o){
- if(!(o.source==='web'&&['paid','cash'].includes(o.payment)||o.source==='pos'&&o.payment==='cash'))return 'awaiting_payment';
+ if(!(o.source==='web'&&['paid','cash'].includes(o.payment)||['pos','whatsapp'].includes(o.source)&&o.payment==='cash'))return 'awaiting_payment';
  return o.fulfillment_stage||'received';
 }
 export function nextFulfillment(o){return (Object.hasOwn(fulfillmentPaths,o.fulfillment)?fulfillmentPaths[o.fulfillment]:null)?.[operationalStatus(o)]??null;}

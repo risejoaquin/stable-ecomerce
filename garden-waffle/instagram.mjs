@@ -40,14 +40,22 @@ export function parseInstagram(text,products=catalog){
  return {action:'ignore'};
 }
 const form='Escribe en un mensaje: PEDIDO; Producto: nombre o clave del menú; Cantidad: 1; Modalidad: recoger o entrega; Nombre: tu nombre. Si es entrega, agrega Dirección: calle y referencia. El envío cuesta $40 MXN. No envíes datos de pago.';
-export function processZernio({db,body,profileId,accountId,allowedSender,now=Date.now()}){
+const whatsappForm='Escribe en un mensaje: PEDIDO; Producto: nombre o clave del menú; Cantidad: 1; Modalidad: recoger o entrega; Nombre: tu nombre; Pago: efectivo. Si es entrega, agrega Dirección: calle y referencia. No envíes datos bancarios.';
+const hasCashAgreement=text=>{
+ const payments=text.split(/\n|;/).map(s=>simplify(s)).filter(s=>/^pago\s*:/.test(s));
+ return payments.length===1&&/^pago\s*:\s*efectivo$/.test(payments[0]);
+};
+export function processZernio({db,body,profileId,accountId,allowedSender,now=Date.now(),platform='instagram',onWhatsAppConfirmed=()=>{}}){
+ if(!['instagram','whatsapp'].includes(platform))return {ignored:true};
+ const whatsapp=platform==='whatsapp',instruction=whatsapp?whatsappForm:form;
  if(!scopedConfig({profileId,accountId,allowedSender}))return {ignored:true};
  if(body?.event==='webhook.test'||body?.test===true)return {ignored:true};
- const m=body?.message,a=body?.account,event=body?.id;
- if(body?.event!=='message.received'||m?.direction!=='incoming'||m?.platform!=='instagram'||a?.accountId!==accountId||a?.profileId!==profileId||body?.metadata?.standby||!eventId(event))return {ignored:true};
+ const m=body?.message,a=body?.account,providerEvent=body?.id;
+ if(body?.event!=='message.received'||m?.direction!=='incoming'||m?.platform!==platform||a?.accountId!==accountId||a?.profileId!==profileId||body?.metadata?.standby||!eventId(providerEvent))return {ignored:true};
+ const event=whatsapp?'whatsapp:'+providerEvent:providerEvent;
  const conv=m.conversationId,sender=m.sender?.id,text=short(m.text,1600),sent=Date.parse(m.sentAt);
  if(!pilotId(conv)||sender!==allowedSender||!text||!Number.isFinite(sent)||sent<now-86300000||sent>now+60000)return {ignored:true};
- const key=createHash('sha256').update(JSON.stringify([profileId,accountId,conv,sender])).digest('hex'),menu=db.catalog().filter(p=>!p.hidden&&p.kind!=='topping'),parsed=parseInstagram(text,menu);
+ const key=createHash('sha256').update(JSON.stringify(whatsapp?[platform,profileId,accountId,conv,sender]:[profileId,accountId,conv,sender])).digest('hex'),menu=db.catalog().filter(p=>!p.hidden&&p.kind!=='topping'),parsed=parseInstagram(text,menu);
  if(parsed.action==='ignore')return {ignored:true};
  return db.zTransaction(()=>{
   if(!db.zRegister(event,now))return {duplicate:true};
@@ -58,28 +66,36 @@ export function processZernio({db,body,profileId,accountId,allowedSender,now=Dat
   };
   let response;
   if(parsed.action==='menu'){
-   response='Menú: '+menu.map(x=>x.name+' '+mx(x.cents)+(unavailable(x.id,1)?' (agotado)':'')).join(' · ')+'. '+form;
+   response='Menú: '+menu.map(x=>x.name+' '+mx(x.cents)+(unavailable(x.id,1)?' (agotado)':'')).join(' · ')+'. '+instruction;
+  } else if(whatsapp&&!db.ordersOpen()&&!(parsed.action==='confirm'&&prior?.folio&&prior.token===parsed.token)){
+   response='Los pedidos están pausados por ahora. No se registró ni se cobró nada.';
   } else if(parsed.action==='draft'){
    const {product,qty,mode,name,address}=parsed;
-   if(!product||!Number.isInteger(qty)||qty<1||qty>10||!mode||!name||(mode==='delivery'&&!address))response=form;
+   if(!product||!Number.isInteger(qty)||qty<1||qty>10||!mode||!name||(mode==='delivery'&&!address)||(whatsapp&&!hasCashAgreement(text)))response=instruction;
    else if(unavailable(product.id,qty))response='Por ahora no hay suficientes porciones de ese producto. Escribe MENU para consultar las opciones.';
    else{
     const q=quote([{id:product.id,quantity:qty}],mode,{products:menu}),token=randomUUID().slice(0,8);
     db.zSaveDraft(key,token,sent,now+1800000,{mode,details:{...q,name,address:mode==='delivery'?address:'',cash:null,change:null}});
-    response=qty+' × '+product.name+' · '+(mode==='delivery'?'Entrega '+mx(q.delivery):'Recoger')+' · Total '+mx(q.total)+'. Si está bien, responde CONFIRMO '+token+'. No se hará ningún cobro.';
+    response=qty+' × '+product.name+' · '+(mode==='delivery'?'Entrega '+mx(q.delivery):'Recoger')+' · Total '+mx(q.total)+'. Si está bien, responde CONFIRMO '+token+(whatsapp?'. Pago en efectivo al recibir; no habrá cargo en línea. Prueba de Garden Waffle.':'. No se hará ningún cobro.');
    }
   }else if(!prior||prior.token!==parsed.token||prior.expires<now){
-   response='No tengo una cotización activa para ese código. '+form;
+   response='No tengo una cotización activa para ese código. '+instruction;
   }else if(prior.folio){
-   response='Ese pedido ya se registró. Folio '+prior.folio.slice(0,8)+'. No se ha marcado como pagado.';
+   response='Ese pedido ya se registró. Folio '+prior.folio.slice(0,8).toUpperCase()+'. No se generó un segundo pedido.';
   }else if(prior.data.details.lines.some(l=>unavailable(l.id,l.quantity))){
    response='El producto se agotó antes de confirmar. No se registró el pedido ni se hizo ningún cobro.';
   }else if(prior.data.details.lines.some(l=>menu.find(p=>p.id===l.id)?.cents!==l.unit)){
    response='El precio cambió. Envía PEDIDO de nuevo para recibir un total actualizado. No se registró ni cobró el pedido.';
   }else{
-   const req=randomUUID(),folio=randomUUID(),q=prior.data.details,ord=db.put({request_id:req,folio,fingerprint:event,source:'instagram',payment:'unpaid',created:new Date(now).toISOString(),fulfillment:prior.data.mode,total_minor:q.total,details:q});
+   const req=randomUUID(),folio=randomUUID(),q=prior.data.details,ord=db.put({request_id:req,folio,fingerprint:event,source:platform,payment:whatsapp?'cash':'unpaid',created:new Date(now).toISOString(),fulfillment:prior.data.mode,total_minor:q.total,details:q});
+   if(whatsapp){
+    db.inventory.capture(ord.request_id,ord.details.lines);
+    db.inventory.settle(ord);
+    onWhatsAppConfirmed(ord.request_id);
+   }
    db.zConfirm(key,ord.folio,sent);
-   response='Pedido simulado registrado. Folio '+ord.folio.slice(0,8)+'. No se ha marcado como pagado.';
+   if(whatsapp)response='Pedido de prueba confirmado. Folio '+ord.folio.slice(0,8).toUpperCase()+'. Total '+mx(q.total)+'. Efectivo por cobrar al recibir; no se hizo un cargo en línea.';
+   else response='Pedido simulado registrado. Folio '+ord.folio.slice(0,8)+'. No se ha marcado como pagado.';
   }
   db.zQueue(event,accountId,conv,response,Math.min(now+1800000,sent+86300000));
   return {queued:true};
@@ -108,7 +124,7 @@ export function startZernioOutbox({db,apiKey,accountId,fetcher=fetch}){
   if(busy)return;
   busy=true;let row;
   try{
-   row=db.zTake(Date.now());if(!row)return;
+   row=db.zTake(Date.now(),accountId);if(!row)return;
    db.zMark(row.event,await deliverZernioReply({row,apiKey,accountId,fetcher}));
   }catch{
    if(row)try{db.zMark(row.event,'unknown');}catch{}

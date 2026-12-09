@@ -53,7 +53,7 @@ export function makeKitchenPrint(db){
      ...data.lines.flatMap(l=>[l.quantity+' x '+display(l.name),money(l.unit*l.quantity)]),
      'Total: '+money(row.total_minor),'Efectivo: '+money(data.cash),'Cambio: '+money(data.change)
     ]:[
-     'Garden Waffles',...(row.payment==='cash'?['COMANDA · PAGO EN EFECTIVO','Cobrar: '+money(row.total_minor)]:['COMANDA SIMULADA','NO PREPARAR']),folio,
+     'Garden Waffles',...(row.source==='whatsapp'?['COMANDA PRUEBA · WHATSAPP','NO PREPARAR','Efectivo por cobrar: '+money(row.total_minor)]:row.payment==='cash'?['COMANDA · PAGO EN EFECTIVO','Cobrar: '+money(row.total_minor)]:['COMANDA SIMULADA','NO PREPARAR']),folio,
      row.fulfillment==='delivery'?'ENTREGA A DOMICILIO':'RECOGER',
      ...data.lines.map(l=>l.quantity+' x '+display(l.name))
     ];

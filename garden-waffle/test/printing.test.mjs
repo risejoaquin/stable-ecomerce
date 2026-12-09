@@ -258,13 +258,13 @@ test('Caja: el operador puede pausar la web y ver el efectivo registrado',async(
   if(path==='/api/operators/shop'){if(options?.method==='POST')open=JSON.parse(options.body).ordersOpen;return {ordersOpen:open};}
   throw Error('Solicitud inesperada');
  },{window:{confirm(note){assert.match(note,/Los pedidos que ya entraron/);confirmed++;return mayPause;}}});
- assert.equal(page.get('shop-toggle').textContent,'Pausar pedidos web');
+ assert.equal(page.get('shop-toggle').textContent,'Pausar pedidos web y WhatsApp');
  assert.match(page.get('cash-today').textContent,/190\.00.*2 ventas/);
  await page.get('shop-toggle').fire('click');
  assert.equal(open,true);assert.equal(confirmed,1);
  mayPause=true;await page.get('shop-toggle').fire('click');
  assert.equal(open,false);
- assert.equal(page.get('shop-toggle').textContent,'Reanudar pedidos web');
+ assert.equal(page.get('shop-toggle').textContent,'Reanudar pedidos web y WhatsApp');
  assert.match(page.get('shop-status').textContent,/Los anteriores se siguen atendiendo/);
  await page.get('shop-toggle').fire('click');
  assert.equal(open,true);assert.equal(confirmed,2);
