@@ -26,7 +26,8 @@ async function setup(t){
  const claim=async()=>{const r=await post('/api/print/claim',{},{authorization:'Bearer '+token});assert.equal(r.status,200);return (await r.json()).job;};
  const details={...quote([{id:'fresa',quantity:1}],'pickup'),name:'Nombre de prueba'};
  const register=(scope,requestId=randomUUID())=>db.zTransaction(()=>db.transfer.register({scope,requestId,mode:'pickup',details,now,replyPrefix,account:config.accountId,conversation:'sandbox-test'}));
- return {now,db,details,register,claim,review,getReceipt,replyPrefix,post,ops,route};
+ const orders=async()=>{const r=await fetch(base+'/api/operators/orders',{headers:ops});assert.equal(r.status,200);return (await r.json()).orders;};
+ return {now,db,details,register,claim,review,getReceipt,replyPrefix,post,ops,route,orders};
 }
 
 test('pending creates no paper or stock; valid credit without photo releases once and queues one notification',async t=>{
@@ -105,7 +106,11 @@ test('signed Instagram transfer request reaches Caja as unpaid, rejects a forged
  assert.deepEqual(Buffer.from(await img.arrayBuffer()),proof);
  assert.equal(await h.claim(),null);
 
- const res=await h.review(o,{requestId:randomUUID(),decision:'approve',creditedAmountCents:10500,creditedReference:'QA-MOVEMENT-SIGNED'});
+ const decision={decision:'approve',creditedAmountCents:10500,creditedReference:'QA-MOVEMENT-SIGNED'};
+ assert.equal((await h.review(o,{requestId:randomUUID(),...decision})).status,409);
+ const receiptVersion=(await h.orders()).find(x=>x.folio===o.folio)?.transferReview?.receiptVersion;
+ assert.ok(receiptVersion);
+ const res=await h.review(o,{requestId:randomUUID(),receiptVersion,...decision});
  assert.equal(res.status,200);
  assert.equal((await h.claim())?.folio,o.folio);
  assert.equal(await h.claim(),null);
