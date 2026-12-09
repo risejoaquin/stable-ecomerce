@@ -13,9 +13,9 @@ function event(text,over={}){
   message:{id:'message_'+randomUUID(),platformMessageId:'mid.synthetic-garden-order',direction:'incoming',platform:'instagram',conversationId:'ig-qa-fixture',
    sender:{id:cfg.allowedSender,username:'tester'},text,sentAt:new Date().toISOString()},...over};
 }
-async function harness(t,{instagramOrderQA=false,instagramPrintQA=false}={}){
+async function harness(t,{instagramOrderQA=false,instagramPrintQA=false,zernioConfig=cfg}={}){
  const db=openStore(':memory:');
- const app=makeServer({db,site,operatorKey,zernio:cfg,instagramOrderQA,instagramPrintQA,printToken,
+ const app=makeServer({db,site,operatorKey,zernio:zernioConfig,instagramOrderQA,instagramPrintQA,printToken,
   fetcher:async()=>{assert.fail('No se deben llamar proveedores en esta prueba');}});
  await new Promise(done=>app.listen(0,'127.0.0.1',done));
  t.after(async()=>{await new Promise(done=>app.close(done));db.close();});
@@ -28,7 +28,7 @@ async function harness(t,{instagramOrderQA=false,instagramPrintQA=false}={}){
  const ops={origin:site,cookie:login.headers.get('set-cookie').split(';')[0]};
  const orders=async()=>{const r=await fetch(origin+'/api/operators/orders',{headers:ops});assert.equal(r.status,200);return (await r.json()).orders;};
  const claim=async()=>{const r=await post('/api/print/claim',{},{authorization:'Bearer '+printToken});assert.equal(r.status,200);return (await r.json()).job;};
- const reply=()=>{const row=db.zTake(Date.now(),cfg.accountId,instagramReplyPrefix(cfg));assert.ok(row);db.zMark(row.event,'sent');return row.reply;};
+ const reply=()=>{const row=db.zTake(Date.now(),cfg.accountId,instagramReplyPrefix(zernioConfig));assert.ok(row);db.zMark(row.event,'sent');return row.reply;};
  const check=async body=>{assert.equal((await deliver(body)).status,200);return reply();};
  const confirm=async()=>{const quote=await check(event(example));const code=quote.match(/CONFIRMO ([a-f\d]{8})/)?.[1];assert.ok(code);const e=event('CONFIRMO '+code);
   const confirmation=await check(e);return {quote,confirmation,e};};
@@ -100,4 +100,15 @@ test('no convierte órdenes, cotizaciones ni mensajes anteriores de Instagram en
  assert.equal(h.db.zTake(Date.now(),cfg.accountId,instagramReplyPrefix(cfg)),undefined);
  const [only]=await h.orders();assert.equal(only.folio,folio);assert.equal(only.payment,'unpaid');assert.equal(only.fulfillmentStatus,'awaiting_payment');
  assert.equal(await h.claim(),null);
+});
+
+
+test('Instagram can lock a pilot to one observed conversation without importing other senders',async t=>{
+ const zernioConfig={accountId:cfg.accountId,allowedConversation:'ig-qa-fixture',secret:cfg.secret,apiKey:cfg.apiKey};
+ const h=await harness(t,{zernioConfig});
+ const other=event('MENÚ');other.message.conversationId='other-conversation';
+ const cross=event('MENÚ');cross.account.accountId='other-account';
+ for(const e of [other,cross])assert.deepEqual(await (await h.deliver(e)).json(),{ok:true,ignored:true});
+ assert.match(await h.check(event('MENÚ')),/Jamón y queso/);
+ assert.deepEqual(await h.orders(),[]);
 });
