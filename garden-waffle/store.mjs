@@ -1,6 +1,6 @@
 import {DatabaseSync} from 'node:sqlite';
 import {dirname} from 'node:path';
-import {mkdirSync} from 'node:fs';
+import {mkdirSync,openSync,closeSync,fsyncSync,lstatSync,unlinkSync,renameSync} from 'node:fs';
 import {catalog as baseCatalog} from './domain.mjs';
 import {kitchenPrintSchema,makeKitchenPrint} from './kitchen-print.mjs';
 import {inventorySchema,makeInventory} from './inventory.mjs';
@@ -12,9 +12,42 @@ const ordersDefinition=name=>`CREATE TABLE ${name}(
   fulfillment TEXT NOT NULL, total_minor INTEGER NOT NULL,
   payload TEXT NOT NULL, stripe_session TEXT UNIQUE
  );`;
+function fsyncPath(path){
+ const fd=openSync(path,'r');try{fsyncSync(fd);}finally{closeSync(fd);}
+}
+function backupBeforeWhatsAppMigration(db){
+ const live=db.location();
+ if(!live)return; // In-memory test databases have no file to preserve.
+ const backup=live+'.pre-wa-v1.sqlite',pending=backup+'.part';
+ let ownsPending=false;
+ try{
+  const leftover=lstatSync(pending,{throwIfNoEntry:false});
+  if(leftover){
+   if(!leftover.isFile()||leftover.isSymbolicLink())throw Error('El destino temporal de la copia no es un archivo normal.');
+   unlinkSync(pending);
+  }
+  const fd=openSync(pending,'wx',0o600);ownsPending=true;closeSync(fd);
+  db.prepare('VACUUM INTO ?').run(pending);
+  const snapshot=new DatabaseSync(pending,{readOnly:true});
+  try{
+   if(snapshot.prepare('PRAGMA quick_check').get()?.quick_check!=='ok'||
+      snapshot.prepare('SELECT count(*) n FROM gw_orders').get().n!==db.prepare('SELECT count(*) n FROM gw_orders').get().n)
+    throw Error('No se pudo verificar la copia previa de pedidos.');
+  }finally{snapshot.close();}
+  fsyncPath(pending);
+  renameSync(pending,backup);
+  ownsPending=false;
+  // Railway is Linux; the rename must also survive interruption before schema changes.
+  if(process.platform!=='win32')fsyncPath(dirname(backup));
+ }catch(cause){
+  if(ownsPending)try{unlinkSync(pending);}catch{}
+  throw new Error('No se pudo asegurar la copia SQLite previa a WhatsApp. La migración no se inició.',{cause});
+ }
+}
 function migrateWhatsAppSource(db){
  const old=db.prepare("SELECT sql FROM sqlite_schema WHERE type='table' AND name='gw_orders'").get();
  if(!old||old.sql.includes("'whatsapp'"))return;
+ backupBeforeWhatsAppMigration(db);
  // Rebuild only the parent table; existing references continue to point at gw_orders.
  db.exec('PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE;');
  try {
