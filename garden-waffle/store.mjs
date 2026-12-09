@@ -1,7 +1,9 @@
 import {DatabaseSync} from 'node:sqlite';
 import {dirname} from 'node:path';
 import {mkdirSync,openSync,closeSync,fsyncSync,lstatSync,unlinkSync,renameSync} from 'node:fs';
-import {catalog as baseCatalog} from './domain.mjs';
+import {createHash,randomUUID} from 'node:crypto';
+import {createTransferReview,attachTransferReceipt,decideTransferReview,transferReviewSummary} from './transfer-review.mjs';
+import {catalog as baseCatalog,quote,validRequestId} from './domain.mjs';
 import {kitchenPrintSchema,makeKitchenPrint} from './kitchen-print.mjs';
 import {inventorySchema,makeInventory} from './inventory.mjs';
 import {cashReconciliationSchema,makeCashRegister} from './cash-reconciliation.mjs';
@@ -101,6 +103,27 @@ export function openStore(path){
  CREATE TABLE IF NOT EXISTS gw_ig_draft(k TEXT PRIMARY KEY,token TEXT NOT NULL,sent INTEGER NOT NULL,expires INTEGER NOT NULL,data TEXT NOT NULL,folio TEXT);
  CREATE TABLE IF NOT EXISTS gw_ig_outbox(event TEXT PRIMARY KEY,account TEXT NOT NULL,conversation TEXT NOT NULL,reply TEXT NOT NULL,expires INTEGER NOT NULL,status TEXT NOT NULL);
  CREATE INDEX IF NOT EXISTS gw_ig_outbox_status ON gw_ig_outbox(status,expires);
+ CREATE TABLE IF NOT EXISTS gw_transfer_review(
+  order_id TEXT PRIMARY KEY REFERENCES gw_orders(request_id),
+  scope TEXT NOT NULL, account TEXT NOT NULL, conversation TEXT NOT NULL, reply_prefix TEXT NOT NULL,
+  created_ms INTEGER NOT NULL, buyer_updated_ms INTEGER NOT NULL,
+  status TEXT NOT NULL CHECK(status IN ('needsReceipt','pendingReview','approved')),
+  state TEXT NOT NULL
+ );
+ CREATE UNIQUE INDEX IF NOT EXISTS gw_transfer_open_scope ON gw_transfer_review(scope) WHERE status IN ('needsReceipt','pendingReview');
+ CREATE TABLE IF NOT EXISTS gw_transfer_credits(
+  fingerprint TEXT PRIMARY KEY, order_id TEXT NOT NULL UNIQUE REFERENCES gw_orders(request_id)
+ );
+ CREATE TABLE IF NOT EXISTS gw_transfer_receipts(
+  order_id TEXT PRIMARY KEY REFERENCES gw_orders(request_id), version TEXT NOT NULL UNIQUE,
+  digest TEXT NOT NULL, mimetype TEXT NOT NULL CHECK(mimetype IN ('image/jpeg','image/png')), bytes BLOB NOT NULL
+ );
+ CREATE TABLE IF NOT EXISTS gw_transfer_decisions(
+  order_id TEXT NOT NULL REFERENCES gw_orders(request_id), request_id TEXT NOT NULL, fingerprint TEXT NOT NULL,
+  decision TEXT NOT NULL CHECK(decision IN ('approve','reject')), observed INTEGER NOT NULL, note TEXT NOT NULL,
+  PRIMARY KEY(order_id,request_id)
+ );
+ 
  `);
  const insert=db.prepare('INSERT OR IGNORE INTO gw_orders (request_id,fingerprint,folio,created,source,payment,fulfillment,total_minor,payload) VALUES(?,?,?,?,?,?,?,?,?)');
  const orderSelect=`SELECT gw_orders.*,gw_stripe_checkout_states.status AS checkout_state,
@@ -132,8 +155,124 @@ export function openStore(path){
   const row=options.get(p.id),stock=inventory.availability(p.id),paused=row?.paused===1;
   return {...p,cents:row?.cents??p.cents,paused,available:paused||p.hidden?0:stock,revision:row?.revision??0};
  });
+ const print=makeKitchenPrint(db);
+ const trError=(status,code,message)=>Object.assign(new Error(message),{status,code});
+ const byTransfer=db.prepare("SELECT * FROM gw_transfer_review WHERE order_id=?");
+ const byTransferScope=db.prepare("SELECT * FROM gw_transfer_review WHERE scope=? AND status IN ('needsReceipt','pendingReview')");
+ const readTransfer=row=>row&&JSON.parse(row.state);
+ const findTransfer=scope=>byTransferScope.get(scope);
+ const timestamp=now=>Number.isSafeInteger(now)&&now>0;
+ const id=value=>typeof value==='string'&&/^[A-Za-z0-9:_-]{1,180}$/.test(value);
+ const clean=(value,max)=>typeof value==='string'?value.replace(/[\p{Cc}\p{Cf}]/gu,' ').trim().slice(0,max):'';
+ const staleMs=24*60*60*1000, recentMs=23*60*60*1000, maxReceipt=2*1024*1024;
+ const pendingResult=row=>{
+  const o=map(get.get(row.order_id));
+  return {folio:o.folio,totalCents:o.total_minor,status:row.status};
+ };
+ const receiptKind=buf=>{
+  if(buf.length>16&&buf.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]))&&buf.toString('ascii',12,16)==='IHDR'){
+   if(buf.length<33)return null;
+   const width=buf.readUInt32BE(16),height=buf.readUInt32BE(20);
+   return width>0&&height>0&&width*height<=12_000_000?'image/png':null;
+  }
+  if(buf.length>6&&buf[0]===0xff&&buf[1]===0xd8&&buf[2]===0xff&&buf.at(-2)===0xff&&buf.at(-1)===0xd9)return 'image/jpeg';
+  return null;
+ };
+ const notify=(row,requestId,reply,now)=>{
+  if(now<row.buyer_updated_ms||now-row.buyer_updated_ms>=recentMs)return;
+  const event=row.reply_prefix+'transfer-'+row.order_id+'-'+requestId;
+  db.prepare("INSERT OR IGNORE INTO gw_ig_outbox VALUES(?,?,?,?,?,'pending')")
+   .run(event,row.account,row.conversation,reply,row.buyer_updated_ms+recentMs);
+ };
+ const transfer={
+  // Must be called in the existing webhook transaction after authorization and deduplication.
+  register({scope,requestId,mode,details,now,account,conversation,replyPrefix}){
+   if(typeof scope!=='string'||!/^[a-f0-9]{64}$/.test(scope)||!validRequestId(requestId)||!timestamp(now)||
+    !id(account)||!id(conversation)||typeof replyPrefix!=='string'||!/^instagram-qa:[a-f0-9]{64}:$/.test(replyPrefix))
+     throw trError(400,'transfer_invalid_draft','No se pudo validar la solicitud de transferencia.');
+   const prior=byTransfer.get(requestId);
+   if(prior){
+    if(prior.scope!==scope)throw trError(409,'transfer_scope_mismatch','No se puede usar el identificador de otro pedido.');
+    return pendingResult(prior);
+   }
+   if(findTransfer(scope))throw trError(409,'transfer_already_pending','Ya hay una transferencia pendiente para este chat.');
+   if(db.prepare("SELECT val FROM gw_pilot_settings WHERE name='web_open'").get()?.val===0)
+    throw trError(409,'store_closed','La cocina pausó los pedidos.');
+   const choices=catalog().filter(x=>!x.hidden);
+   let q;
+   try{q=quote(details?.lines,mode,{products:choices});}catch{throw trError(400,'transfer_invalid_draft','El pedido no es válido.');}
+   const name=clean(details?.name,80),address=mode==='delivery'?clean(details?.address,170):'';
+   if(!name||mode==='delivery'&&!address||q.total!==details?.total||
+      q.lines.some(l=>!choices.some(p=>p.id===l.id&&!p.paused&&(!Number.isSafeInteger(p.available)||p.available>=l.quantity))))
+    throw trError(409,'transfer_quote_changed','La cotización o la disponibilidad cambiaron.');
+   const folio=randomUUID(),state=createTransferReview({folio,expectedAmountCents:q.total,now});
+   const saved=insert.run(requestId,'ig-transfer:'+scope,folio,new Date(now).toISOString(),'instagram','unpaid',mode,q.total,
+    JSON.stringify({...q,name,address,submission:'pilot',paymentMethod:'transfer'}));
+   if(!saved.changes)throw trError(409,'transfer_id_taken','El identificador del pedido ya fue utilizado.');
+   db.prepare('INSERT INTO gw_transfer_review VALUES(?,?,?,?,?,?,?,?,?)').run(requestId,scope,account,conversation,replyPrefix,now,now,state.status,JSON.stringify(state));
+   return {folio,totalCents:q.total,status:state.status};
+  },
+  pending(scope){const row=findTransfer(scope);return row?pendingResult(row):null;},
+  attach({scope,folio,receiptBytes,contentType,now}){
+   const row=findTransfer(scope);
+   if(!row||folio!==undefined&&readTransfer(row).folio!==folio||!timestamp(now)||now<row.created_ms||now-row.created_ms>staleMs)return null;
+   const size=receiptBytes?.byteLength;
+   if(!(receiptBytes instanceof Uint8Array)||!size||size>maxReceipt)
+    throw trError(400,'transfer_image_invalid','Solo se admite una imagen JPG o PNG de hasta 2 MB.');
+   const bytes=Buffer.from(receiptBytes),mime=receiptKind(bytes);
+   if(!mime||mime!==contentType)throw trError(400,'transfer_image_invalid','Solo se admite una imagen JPG o PNG válida.');
+   const version=randomUUID(),digest=createHash('sha256').update(bytes).digest('hex');
+   const result=attachTransferReceipt(readTransfer(row),{receiptKey:version,receiptVersion:version,contentDigest:digest,now});
+   if(!result.duplicate){
+    db.prepare(`INSERT INTO gw_transfer_receipts VALUES(?,?,?,?,?) ON CONFLICT(order_id) DO UPDATE SET version=excluded.version,
+     digest=excluded.digest,mimetype=excluded.mimetype,bytes=excluded.bytes`).run(row.order_id,version,digest,mime,bytes);
+    db.prepare('UPDATE gw_transfer_review SET state=?,status=?,buyer_updated_ms=? WHERE order_id=?')
+     .run(JSON.stringify(result.state),result.state.status,now,row.order_id);
+   }
+   return {folio:result.state.folio,duplicate:result.duplicate};
+  },
+  summary(orderId){const row=byTransfer.get(orderId);return row?transferReviewSummary(readTransfer(row)):null;},
+  image(orderId){return db.prepare("SELECT mimetype,bytes FROM gw_transfer_receipts WHERE order_id=?").get(orderId);},
+  // Caller must run inside one DB transaction: approvals, stock accounting, and both print queues share it.
+  review(order,body,{operatorId,now,onApproved}){
+   const row=byTransfer.get(order.request_id),state=readTransfer(row);
+   if(!state)throw trError(404,'transfer_not_found','No se encontró una transferencia para este pedido.');
+   const prior=db.prepare('SELECT * FROM gw_transfer_decisions WHERE order_id=? AND request_id=?')
+    .get(order.request_id,typeof body?.requestId==='string'?body.requestId:'');
+   // Decide on a copy so old idempotent requests can be compared even after the receipt changes.
+   const replayState=prior?{...state,lastDecision:{requestId:body.requestId,fingerprint:prior.fingerprint}}:state;
+   let outcome;
+   try{outcome=decideTransferReview(replayState,body??{},{operatorId,now});}
+   catch(e){
+    const code=e?.code;
+    if(!code)throw e;
+    const msg={TRANSFER_AMOUNT_MISMATCH:'El abono debe coincidir con el total.',INVALID_CREDITED_REFERENCE:'Escribe la referencia bancaria del abono.',STALE_TRANSFER_RECEIPT:'Cambió el comprobante. Actualiza y vuelve a revisar.',INVALID_TRANSFER_NOTE:'Escribe un motivo válido.',INVALID_TRANSFER_DECISION:'Solicitud de revisión inválida.'}[code]??'La revisión no se puede aplicar.';
+    throw trError(code.startsWith('INVALID_')?400:409,code,msg);
+   }
+   if(outcome.duplicate)return map(get.get(order.request_id));
+   const next=outcome.state,decision=next.lastDecision;
+   if(decision.decision==='approve'){
+    if(!db.prepare('INSERT OR IGNORE INTO gw_transfer_credits VALUES(?,?)').run(next.creditFingerprint,order.request_id).changes)
+     throw trError(409,'transfer_credit_used','Esa referencia ya se vinculó a otra transferencia.');
+    if(!db.prepare("UPDATE gw_orders SET payment='paid' WHERE request_id=? AND source='instagram' AND payment='unpaid' AND stripe_session IS NULL").run(order.request_id).changes)
+     throw trError(409,'transfer_not_pending','El pedido no está pendiente de transferencia.');
+    const paid=map(get.get(order.request_id));
+    inventory.capture(paid.request_id,paid.details.lines);
+    inventory.settle(paid);
+    if(inventory.state(paid.request_id)==='hold')throw trError(409,'inventory_unavailable','No hay insumos suficientes. Verifica el stock antes de liberar el pedido.');
+    onApproved(paid.request_id);
+   }
+   db.prepare('INSERT INTO gw_transfer_decisions VALUES(?,?,?,?,?,?)')
+    .run(order.request_id,decision.requestId,decision.fingerprint,decision.decision,decision.at,decision.note);
+   db.prepare('UPDATE gw_transfer_review SET state=?,status=? WHERE order_id=?').run(JSON.stringify(next),next.status,order.request_id);
+   const brief=state.folio.slice(0,8).toUpperCase();
+   if(decision.decision==='approve')notify(row,decision.requestId,'Transferencia verificada. Confirmamos tu pedido '+brief+'.',now);
+   else if (state.lastDecision?.decision!=='reject')notify(row,decision.requestId,'El abono del pedido '+brief+' aún no se ha reflejado. Tu pedido sigue pendiente. Si el pago sí salió, puedes reenviar el comprobante en este chat para que lo revisemos. No hagas otro pago.',now);
+   return map(get.get(order.request_id));
+  },
+ };
  return {
-  inventory,catalog,print:makeKitchenPrint(db),cashRegister:makeCashRegister(db),
+  inventory,catalog,print,transfer,cashRegister:makeCashRegister(db),
   saveMenu(id,input){
    const current=catalog().find(p=>p.id===id);
    if(!current&&!input.create)return null;
@@ -189,3 +328,4 @@ export function openStore(path){
   close:()=>db.close()
  };
 }
+
