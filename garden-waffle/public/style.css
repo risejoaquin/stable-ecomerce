@@ -176,3 +176,27 @@ body[data-page="pos"] .operator{font-variant-numeric:tabular-nums}
 @media(max-width:620px){.hero-brand{padding:.6rem .75rem 1.1rem}.hero-brand-mark{width:min(76%,225px)}}
 .stock-alert{min-height:44px;padding:.4rem .65rem;border:1px solid #976642;border-radius:.38rem;background:#fff0d7;color:#683618;font:650 .85rem system-ui,sans-serif;cursor:pointer}
 .stock-low{background:#fff0d7;color:#683618}
+
+/* Compact catalog controls and an order detail that stays over the current list. */
+.menu-actions{display:flex;flex-wrap:wrap;gap:.5rem}
+.menu-actions .outline{margin-left:0}
+.ops-menu-row{padding:.75rem 0;border-bottom:1px solid var(--line)}
+.ops-menu-summary{display:flex;justify-content:space-between;align-items:center;gap:.75rem}
+.ops-menu-summary>div{min-width:0;overflow-wrap:anywhere}
+.ops-menu-summary small{display:block;color:var(--muted)}
+.ops-menu-summary>button{flex:none}
+.ops-menu-slot .menu-editor{margin:.65rem 0 0}
+.menu-editor .menu-check{display:flex;align-items:center;justify-content:flex-start;gap:.55rem}
+.menu-editor .menu-check input{width:1.15rem;height:1.15rem;margin:0;order:-1}
+.menu-extra-fields{margin:.7rem 0;padding:.55rem;border:1px solid var(--line);border-radius:6px}
+.menu-extra-fields summary{cursor:pointer}
+.recipe-intro{padding:0 .75rem}
+#order-detail{box-sizing:border-box;width:min(41rem,calc(100% - 2rem));max-width:none;max-height:calc(100vh - 2rem);max-height:calc(100dvh - 2rem);margin:auto;padding:clamp(.8rem,3vw,1.4rem);overscroll-behavior:contain;overflow:auto}
+#order-detail::backdrop{background:#211810ab}
+#order-detail .order-dialog-head{display:flex;align-items:start;justify-content:space-between;gap:.5rem}
+#order-detail .order-dialog-head h3{margin:.3rem 0;font-size:clamp(1.5rem,5vw,2rem)}
+#order-detail .row>*{min-width:0;overflow-wrap:anywhere}
+#order-detail button{margin:.45rem .35rem 0 0}
+#order-detail .order-dialog-head button{margin:0;flex:none}
+#order-detail button:focus-visible,.ops-menu-summary button:focus-visible{outline:3px solid #a25622;outline-offset:2px}
+@media(max-width:500px){#order-detail{width:calc(100% - 1rem);max-height:calc(100dvh - 1rem)}.order-summary{column-gap:.45rem}.order-summary button{padding:.6rem .5rem;white-space:nowrap}}
