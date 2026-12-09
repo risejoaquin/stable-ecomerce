@@ -1,8 +1,8 @@
 name: Selfcare Production Smoke
 
+# This delivery branch is for Garden Waffle. Selfcare's automatic production
+# smoke remains on its deployment branch; here it runs only if explicitly requested.
 on:
-  deployment_status:
-    states: [success]
   workflow_dispatch:
     inputs:
       commit:
