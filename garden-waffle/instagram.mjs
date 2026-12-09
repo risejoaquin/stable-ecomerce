@@ -51,7 +51,7 @@ const hasCashAgreement=text=>{
  const payments=text.split(/\n|;/).map(s=>simplify(s)).filter(s=>/^pago\s*:/.test(s));
  return payments.length===1&&/^pago\s*:\s*efectivo$/.test(payments[0]);
 };
-export function processZernio({db,body,profileId,accountId,allowedSender,allowedConversation,now=Date.now(),platform='instagram',instagramOrderQA=false,pickupAddress='',onOrderConfirmed=()=>{}}){
+export function processZernio({db,body,profileId,accountId,allowedSender,allowedConversation,now=Date.now(),platform='instagram',instagramOrderQA=false,pickupAddress='',transfer=null,verifiedReceipt=null,onOrderConfirmed=()=>{}}){
  if(!['instagram','whatsapp'].includes(platform))return {ignored:true};
  const whatsapp=platform==='whatsapp',acceptOrders=whatsapp||instagramOrderQA===true,instruction=acceptOrders?cashForm:menuOnly;
  if(!scopedConfig({profileId,accountId,allowedSender,allowedConversation},platform))return {ignored:true};
@@ -60,7 +60,9 @@ export function processZernio({db,body,profileId,accountId,allowedSender,allowed
  if(body?.event!=='message.received'||m?.direction!=='incoming'||m?.platform!==platform||a?.accountId!==accountId||(profileId&&a?.profileId!==profileId)||body?.metadata?.standby||!eventId(providerEvent))return {ignored:true};
  const event=whatsapp?'whatsapp:'+providerEvent:providerEvent;
  const conv=m.conversationId,sender=m.sender?.id,text=short(m.text,1600),sent=Date.parse(m.sentAt);
- if(!pilotId(conv)||!pilotId(sender)||(allowedSender&&sender!==allowedSender)||(!whatsapp&&allowedConversation&&conv!==allowedConversation)||!text||!Number.isFinite(sent)||sent<now-86300000||sent>now+60000)return {ignored:true};
+ const images=Array.isArray(m.attachments)?m.attachments.filter(a=>a?.type==='image'):[];
+ const imageMessage=!whatsapp&&acceptOrders&&typeof transfer?.attach==='function'&&images.length>0;
+ if(!pilotId(conv)||!pilotId(sender)||(allowedSender&&sender!==allowedSender)||(!whatsapp&&allowedConversation&&conv!==allowedConversation)||(!text&&!imageMessage)||!Number.isFinite(sent)||sent<now-86300000||sent>now+60000)return {ignored:true};
  const key=createHash('sha256').update(JSON.stringify([whatsapp?'whatsapp':'instagram-order-qa-v1',profileId,accountId,conv,sender])).digest('hex'),menu=db.catalog().filter(p=>!p.hidden&&p.kind!=='topping'),parsed=parseInstagram(text,menu);
  if(parsed.action==='ignore'&&(whatsapp||!acceptOrders))return {ignored:true};
  const outboxId=whatsapp?event:instagramReplyPrefix({profileId,accountId,allowedSender,allowedConversation})+event;
@@ -69,7 +71,23 @@ export function processZernio({db,body,profileId,accountId,allowedSender,allowed
   const prior=db.zDraft(key);
   if(prior&&prior.sent>sent)return {ignored:true};
   if(!whatsapp&&acceptOrders){
-   const response=instagramConversation({db,key,prior,text,menu,now,sent,event,outboxId,onOrderConfirmed,pickupAddress,senderProfile:m.sender});
+   if(imageMessage){
+    const pending=transfer?.pending?.(key), explicit=text.match(/^(?:folio\s*[:#]?\s*)?([0-9a-f]{8}|[0-9a-f-]{36})$/i)?.[1]?.toLowerCase();
+    let response='No hay una transferencia pendiente de esta conversación. No se guardó la foto ni se verificó ningún pago.';
+    if(pending?.folio){
+     const full=pending.folio.toLowerCase(), f=full.slice(0,8);
+     if(text&&explicit!==full&&explicit!==f)response='Para vincular una foto a tu pedido, envía una sola imagen con «Folio '+f.toUpperCase()+'» como texto. No se guardó la foto.';
+     else if(images.length!==1||verifiedReceipt?.event!==providerEvent||!Buffer.isBuffer(verifiedReceipt?.receiptBytes)
+      ||!['image/jpeg','image/png'].includes(verifiedReceipt?.contentType))response='No pude guardar la foto en esta prueba. Reenvía una sola imagen JPG o PNG por este chat, o espera la revisión manual. El pago no está confirmado.';
+     else{
+      const stored=transfer.attach?.({scope:key,folio:pending.folio,receiptBytes:verifiedReceipt.receiptBytes,contentType:verifiedReceipt.contentType,now});
+      response=stored?'Recibí tu comprobante para el folio '+f.toUpperCase()+'. Está pendiente de revisión manual; el pago no está confirmado.':'No pude vincular la foto al folio de esta conversación. El pago no está confirmado.';
+     }
+    }
+    db.zQueue(outboxId,accountId,conv,response,Math.min(now+1800000,sent+86300000));
+    return {queued:true};
+   }
+   const response=instagramConversation({db,key,prior,text,menu,now,sent,event,outboxId,onOrderConfirmed,pickupAddress,senderProfile:m.sender,transfer,reply:{outboxId,accountId,conversationId:conv,sent}});
    db.zQueue(outboxId,accountId,conv,response,Math.min(now+1800000,sent+86300000));
    return {queued:true};
   }
