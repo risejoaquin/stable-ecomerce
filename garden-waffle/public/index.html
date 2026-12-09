@@ -38,11 +38,12 @@
   </nav>
   <div class="checkout ops-workspace">
     <section id="operator-menu" class="ops-card" aria-labelledby="operator-menu-title" hidden>
-      <h2 id="operator-menu-title">Productos, extras y disponibilidad</h2>
-      <p class="ops-hint">Los cambios aplican a pedidos nuevos en tienda, caja e Instagram. Reanudar no repone ingredientes ni modifica tickets existentes.</p>
-      <button id="operator-menu-refresh" type="button" class="outline">Actualizar menú</button>
+      <h2 id="operator-menu-title">Menú de venta</h2>
+      <p class="ops-hint">Cambia el precio o la disponibilidad para pedidos nuevos.</p>
+      <div class="menu-actions"><button id="operator-menu-add" type="button" class="btn" aria-expanded="false" aria-controls="operator-menu-new">Agregar producto</button>
+      <button id="operator-menu-refresh" type="button" class="outline">Actualizar</button></div>
       <p id="operator-menu-message" class="message" role="status"></p>
-      <button id="operator-menu-add" type="button" class="outline">Agregar producto o extra</button><div id="operator-menu-list"></div>
+      <div id="operator-menu-new" hidden></div><div id="operator-menu-list"></div>
     </section>
     <div id="panel-pos">
       <form id="cashier"><h2>Venta de mostrador</h2><p id="cash-today" class="ops-hint" role="status" hidden></p>
@@ -103,11 +104,11 @@
       <div class="crm-filters">
       <label>Buscar por folio o cliente<input id="crm-search" type="search" maxlength="80" autocomplete="off"></label>
       <label>Canal<select id="crm-source"><option value="">Todos</option><option value="pos">Caja</option><option value="web">Web</option><option value="instagram">Instagram</option><option value="whatsapp">WhatsApp</option></select></label>
-      <label>Pago<select id="crm-pay"><option value="">Todos</option><option value="paid">Pagado</option><option value="unpaid">No pagado</option><option value="processing">Procesando</option><option value="failed">Fallido</option><option value="expired">Vencido</option><option value="cash">Efectivo</option><option value="refunded">Reembolsado</option></select></label>
+      <label>Pago<select id="crm-pay"><option value="">Todos</option><option value="paid">Pagado</option><option value="unpaid">No pagado</option><option value="processing">Procesando</option><option value="failed">Fallido</option><option value="expired">Vencido</option><option value="cash">Efectivo</option><option value="cash_due">Efectivo por cobrar</option><option value="cash_received">Efectivo recibido</option><option value="refunded">Reembolsado</option></select></label>
       <label>Etapa<select id="crm-stage"><option value="">Todas</option><option value="awaiting_payment">Espera pago</option><option value="received">Recibido</option><option value="preparing">Preparando</option><option value="ready_pickup">Listo para recoger</option><option value="out_for_delivery">En reparto</option><option value="completed">Completado</option></select></label>
       </div>
       <button id="recent" type="button" class="outline">Actualizar pedidos</button><p id="crm-message" class="message" role="status"></p>
-      <div id="orders"></div><div id="order-detail" class="order-detail" hidden></div>
+      <div id="orders"></div>
     </section>
     <section id="kitchen" class="ops-card" aria-labelledby="kitchen-title" hidden>
       <div class="eyebrow">OPERACIÓN</div><h2 id="kitchen-title">Pedidos pagados</h2>
@@ -150,16 +151,17 @@
             <button id="movement-save" class="btn">Guardar movimiento</button>
           </form>
         </details>
-        <details class="ops-fold"><summary>Editar recetas por producto</summary>
+        <details class="ops-fold" id="inventory-recipes"><summary>Recetas por producto</summary>
+          <p class="ops-hint recipe-intro">Una receta indica lo que usa una pieza. Aquí no se agregan ni descuentan existencias.</p>
           <form id="recipe-form">
             <label>Producto<select id="recipe-product" required></select></label>
             <p id="recipe-availability" class="ops-hint"></p>
             <div class="recipe-editor">
               <label>Insumo<select id="recipe-ingredient"></select></label>
-              <label>Cantidad por pieza<input id="recipe-quantity" type="number" step="1" min="1" max="1000000"></label>
+              <label><span id="recipe-quantity-label">Cantidad por pieza</span><input id="recipe-quantity" type="number" step="1" min="1" max="1000000"></label>
               <button type="button" class="outline" id="recipe-add">Agregar o actualizar</button>
             </div>
-            <ul id="recipe-lines" class="inventory-list"></ul>
+            <ul id="recipe-lines" class="inventory-list" aria-label="Ingredientes por pieza"></ul>
             <button id="recipe-save" class="btn">Guardar receta</button>
           </form>
         </details>
@@ -169,4 +171,4 @@
   </div>
 </div>
 </section>
-</main><footer><strong>Garden Waffles</strong><p>El sabor casero · Empalme, Sonora</p></footer><div id="print-receipt" hidden></div></body></html>
+</main><dialog id="order-detail" class="order-detail" aria-labelledby="order-detail-title" hidden></dialog><footer><strong>Garden Waffles</strong><p>El sabor casero · Empalme, Sonora</p></footer><div id="print-receipt" hidden></div></body></html>
