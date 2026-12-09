@@ -5,9 +5,16 @@ export const fromMinorUnits = cents => cents / 100;
 export const formatCurrency = amount => new Intl.NumberFormat('es-MX',{style:'currency',currency:'MXN'}).format(amount);
 export const DELIVERY_MINOR=4000;
 export const catalog=Object.freeze([
- Object.freeze({id:'fresa',name:'Fresa y crema',title:'Waffle de Fresa y Crema',tag:'Frutal',description:'Waffle con fresas y crema suave.',cents:9500,color:'berry'}),
- Object.freeze({id:'pollo_picante',name:'Chicken Waffle Spicy Honey',title:'Chicken Waffle Spicy Honey',tag:'Salado',description:'Waffle con pollo crujiente y miel picante.',cents:10500,color:'spicy'})
+ Object.freeze({id:'fresa',name:'Fresa y crema',title:'Fresa y crema',tag:'Dulce',description:'Waffle con fresas y crema suave.',cents:9500,color:'berry'}),
+ Object.freeze({id:'pollo_picante',name:'Chicken Waffle Spicy Honey',title:'Chicken Waffle Spicy Honey',tag:'Salado',description:'Waffle con pollo crujiente y miel picante.',cents:10500,color:'spicy'}),
+ Object.freeze({id:'pollo_bbq',name:'Pollo BBQ',title:'Pollo BBQ',tag:'Salado',description:'Waffle con pollo y salsa BBQ.',cents:10500,color:'spicy'}),
+ Object.freeze({id:'jamon_queso',name:'Jamón y queso',title:'Jamón y queso',tag:'Salado',description:'Waffle con jamón y queso.',cents:8900,color:'spicy'}),
+ Object.freeze({id:'platano_chocolate',name:'Plátano con chocolate',title:'Plátano con chocolate',tag:'Dulce',description:'Waffle con plátano y chocolate.',cents:9900,color:'berry'}),
+ Object.freeze({id:'azucar_canela',name:'Azúcar y canela',title:'Azúcar y canela',tag:'Dulce',description:'Waffle con azúcar y canela.',cents:7900,color:'berry'})
 ]);
+export function menuDisplay(product){
+ return {displayTitle:product.title??product.name,displayPrice:formatCurrency(fromMinorUnits(product.cents))};
+}
 export function validRequestId(value){return typeof value==='string'&&/^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i.test(value);}
 const legacy=Object.freeze({id:'chocolate',name:'Chocolate',cents:10500});
 export function quote(items,mode,{includeLegacy=false,products=catalog}={}){

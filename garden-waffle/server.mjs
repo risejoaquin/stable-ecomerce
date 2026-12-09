@@ -3,12 +3,32 @@ import {createServer} from 'node:http';
 import {randomUUID,timingSafeEqual,createHash,createHmac} from 'node:crypto';
 import {pathToFileURL} from 'node:url';
 import {readFile} from 'node:fs/promises';
-import {quote,DELIVERY_MINOR,validRequestId,operationalStatus,fulfillmentTargets,nextFulfillment} from './domain.mjs';
+import {existsSync} from 'node:fs';
+import {quote,DELIVERY_MINOR,validRequestId,operationalStatus,fulfillmentTargets,nextFulfillment,menuDisplay} from './domain.mjs';
 import {openStore} from './store.mjs';
 import {makeStripeRefunds} from './refunds.mjs';
 import {makeOperatorAuth} from './operators-auth.mjs';
 import {validZernio,processZernio,startZernioOutbox,isZernioPilotReady,validZernioEnvelope} from './instagram.mjs';
-const urls={'/caja':['index.html','text/html; charset=utf-8'],'/':['index.html','text/html; charset=utf-8'],'/app.mjs':['app.mjs','text/javascript; charset=utf-8'],'/style.css':['style.css','text/css; charset=utf-8'],'/brand/garden-waffles.png':['brand/garden-waffles.png','image/png'],'/brand/fresa-y-crema.webp':['brand/fresa-y-crema.webp','image/webp'],'/brand/chicken-spicy-honey.webp':['brand/chicken-spicy-honey.webp','image/webp']};
+const urls={'/caja':['index.html','text/html; charset=utf-8'],'/':['index.html','text/html; charset=utf-8'],'/app.mjs':['app.mjs','text/javascript; charset=utf-8'],'/style.css':['style.css','text/css; charset=utf-8'],'/brand/garden-waffles.png':['brand/garden-waffles.png','image/png']};
+const menuPhotos={
+ fresa:['fresa-y-crema','Waffle con fresas y crema'],
+ pollo_picante:['chicken-spicy-honey','Waffle con pollo crujiente y miel picante'],
+ pollo_bbq:['pollo-bbq','Waffle con pollo y salsa BBQ'],
+ jamon_queso:['jamon-y-queso','Waffle con jamón y queso'],
+ platano_chocolate:['platano-chocolate','Waffle con plátano y chocolate'],
+ azucar_canela:['azucar-canela','Waffle con azúcar y canela']
+};
+// Expose only bundled files. Cards without a photo use a local illustration.
+const availablePhotos=new Map(Object.entries(menuPhotos).flatMap(([id,[file,alt]])=>{
+ const asset='brand/'+file+'.webp',url='/'+asset;
+ if(!existsSync(new URL('./public/'+asset,import.meta.url)))return [];
+ urls[url]=[asset,'image/webp'];
+ return [[id,{url,alt}]];
+}));
+const storefrontProduct=({revision,hidden,...p})=>{
+ const photo=availablePhotos.get(p.id);
+ return {...p,...menuDisplay(p),...(photo?{photo}:{})};
+};
 const clean=(x,max)=>typeof x==='string'?x.trim().replace(/\s+/g,' ').slice(0,max):'';
 const err=(status,message,extra={})=>Object.assign(new Error(message),{status,...extra});
 const digest=x=>createHash('sha256').update(x).digest();
@@ -166,7 +186,7 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
     return respond(200,{ok:true,printStatus:reservation.state});
    }
    if(m==='GET'&&p==='/healthz')return respond(db.ok()?200:503,{ok:db.ok()});
-   if(m==='GET'&&p==='/api/catalog')return respond(200,{catalog:db.catalog().filter(p=>!p.hidden).map(({revision,hidden,...p})=>p),stripe:canStripe,...(webCash?{webCash:true}:{}),deliveryFee:DELIVERY_MINOR,ordersOpen:db.ordersOpen(),demo:true,pickupAddress:clean(pickupAddress,170),...(mapEmbed?{pickupMapEmbed:mapEmbed}:{})});
+   if(m==='GET'&&p==='/api/catalog')return respond(200,{catalog:db.catalog().filter(p=>!p.hidden).map(storefrontProduct),stripe:canStripe,...(webCash?{webCash:true}:{}),deliveryFee:DELIVERY_MINOR,ordersOpen:db.ordersOpen(),demo:true,pickupAddress:clean(pickupAddress,170),...(mapEmbed?{pickupMapEmbed:mapEmbed}:{})});
    if(m==='GET'&&p==='/api/operators/menu'){checkOps(req);return respond(200,{catalog:db.catalog()});}
    const menuRoute=p.match(/^\/api\/operators\/menu\/([a-z0-9_-]{1,40})$/);
    if(m==='POST'&&menuRoute){

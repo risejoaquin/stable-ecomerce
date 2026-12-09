@@ -23,7 +23,7 @@ test('el monto de entrega es exactamente MXN $40; recogida no paga envío',()=>{
 test('inicio, catálogo y salud',async()=>{
  assert.equal((await fetch(url+'/')).status,200);
  assert.equal((await fetch(url+'/healthz')).status,200);
- assert.equal((await (await fetch(url+'/api/catalog')).json()).catalog.length,2);
+ assert.equal((await (await fetch(url+'/api/catalog')).json()).catalog.length,6);
 });
 test('caja no expone pedidos sin operador',async()=>{
  assert.equal((await fetch(url+'/api/operators/orders')).status,401);
