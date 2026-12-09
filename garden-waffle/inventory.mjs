@@ -95,11 +95,15 @@ export function makeInventory(db,products=()=>catalog){
   const add=db.prepare('INSERT INTO gw_inventory_bom VALUES(?,?,?)');
   for(const p of parts)add.run(productId,p.ingredientId,p.quantity);
  }
- function capture(orderId,lines){
+ function requirements(lines){
   const needed=new Map();
   for(const line of lines)for(const p of recipe(line.id))needed.set(p.ingredientId,(needed.get(p.ingredientId)??0)+p.quantity*line.quantity);
-  if(!needed.size)return;
-  const parts=Array.from(needed,([ingredientId,quantity])=>({ingredientId,quantity})).sort((a,b)=>a.ingredientId.localeCompare(b.ingredientId));
+  return Array.from(needed,([ingredientId,quantity])=>({ingredientId,quantity})).sort((a,b)=>a.ingredientId.localeCompare(b.ingredientId));
+ }
+ function canCapture(lines){return shortages(requirements(lines)).length===0;}
+ function capture(orderId,lines){
+  const parts=requirements(lines);
+  if(!parts.length)return;
   if(shortages(parts).length)throw fail(409,'No hay existencias suficientes para este carrito. Ajusta las cantidades.', 'inventory_unavailable');
   db.prepare("INSERT INTO gw_inventory_plans VALUES(?,?,'open')").run(orderId,JSON.stringify(parts));
  }
@@ -130,5 +134,5 @@ export function makeInventory(db,products=()=>catalog){
       .map(m=>{if(m.orderFolio===null)delete m.orderFolio;return m;})
   };
  }
- return {setupIngredient,setMinimum,lowStock,movement,setRecipe,availability,capture,settle,state,dto};
+ return {setupIngredient,setMinimum,lowStock,movement,setRecipe,availability,canCapture,capture,settle,state,dto};
 }

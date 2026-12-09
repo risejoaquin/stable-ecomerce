@@ -1,5 +1,6 @@
 import {createHash,createHmac,timingSafeEqual,randomUUID} from 'node:crypto';
 import {quote,formatCurrency,fromMinorUnits,catalog,menuDisplay,DELIVERY_MINOR} from './domain.mjs';
+import {instagramConversation} from './instagram-chat.mjs';
 const short=(s,n)=>typeof s==='string'&&s.length<=n?s:'';
 const simplify=s=>s.normalize('NFD').replace(/\p{M}/gu,'').trim().toLowerCase();
 const trim=(s,n)=>s.trim().replace(/\s+/g,' ').slice(0,n);
@@ -50,7 +51,7 @@ const hasCashAgreement=text=>{
  const payments=text.split(/\n|;/).map(s=>simplify(s)).filter(s=>/^pago\s*:/.test(s));
  return payments.length===1&&/^pago\s*:\s*efectivo$/.test(payments[0]);
 };
-export function processZernio({db,body,profileId,accountId,allowedSender,allowedConversation,now=Date.now(),platform='instagram',instagramOrderQA=false,onOrderConfirmed=()=>{}}){
+export function processZernio({db,body,profileId,accountId,allowedSender,allowedConversation,now=Date.now(),platform='instagram',instagramOrderQA=false,pickupAddress='',onOrderConfirmed=()=>{}}){
  if(!['instagram','whatsapp'].includes(platform))return {ignored:true};
  const whatsapp=platform==='whatsapp',acceptOrders=whatsapp||instagramOrderQA===true,instruction=acceptOrders?cashForm:menuOnly;
  if(!scopedConfig({profileId,accountId,allowedSender,allowedConversation},platform))return {ignored:true};
@@ -61,11 +62,17 @@ export function processZernio({db,body,profileId,accountId,allowedSender,allowed
  const conv=m.conversationId,sender=m.sender?.id,text=short(m.text,1600),sent=Date.parse(m.sentAt);
  if(!pilotId(conv)||!pilotId(sender)||(allowedSender&&sender!==allowedSender)||(!whatsapp&&allowedConversation&&conv!==allowedConversation)||!text||!Number.isFinite(sent)||sent<now-86300000||sent>now+60000)return {ignored:true};
  const key=createHash('sha256').update(JSON.stringify([whatsapp?'whatsapp':'instagram-order-qa-v1',profileId,accountId,conv,sender])).digest('hex'),menu=db.catalog().filter(p=>!p.hidden&&p.kind!=='topping'),parsed=parseInstagram(text,menu);
- if(parsed.action==='ignore')return {ignored:true};
+ if(parsed.action==='ignore'&&(whatsapp||!acceptOrders))return {ignored:true};
+ const outboxId=whatsapp?event:instagramReplyPrefix({profileId,accountId,allowedSender,allowedConversation})+event;
  return db.zTransaction(()=>{
   if(!db.zRegister(event,now))return {duplicate:true};
   const prior=db.zDraft(key);
   if(prior&&prior.sent>sent)return {ignored:true};
+  if(!whatsapp&&acceptOrders){
+   const response=instagramConversation({db,key,prior,text,menu,now,sent,event,outboxId,onOrderConfirmed,pickupAddress,senderProfile:m.sender});
+   db.zQueue(outboxId,accountId,conv,response,Math.min(now+1800000,sent+86300000));
+   return {queued:true};
+  }
   const unavailable=(id,qty)=>{
    const p=menu.find(p=>p.id===id);return !p||p.paused||Number.isSafeInteger(p.available)&&p.available<qty;
   };
@@ -106,7 +113,6 @@ export function processZernio({db,body,profileId,accountId,allowedSender,allowed
    db.zConfirm(key,ord.folio,sent);
    response='Pedido de prueba confirmado. Folio '+ord.folio.slice(0,8).toUpperCase()+'. Total '+mx(q.total)+'. Efectivo por cobrar al recibir; no se hizo un cargo en línea.';
   }
-  const outboxId=whatsapp?event:instagramReplyPrefix({profileId,accountId,allowedSender,allowedConversation})+event;
   db.zQueue(outboxId,accountId,conv,response,Math.min(now+1800000,sent+86300000));
   return {queued:true};
  });

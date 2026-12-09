@@ -176,6 +176,7 @@ export function openStore(path){
   zTransaction(fn){db.exec('BEGIN IMMEDIATE');try{const x=fn();db.exec('COMMIT');return x;}catch(e){db.exec('ROLLBACK');throw e;}},
   zRegister(event,observed){return db.prepare('INSERT OR IGNORE INTO gw_ig_seen VALUES(?,?)').run(event,observed).changes>0;},
   zDraft(k){const d=db.prepare('SELECT * FROM gw_ig_draft WHERE k=?').get(k);return d&&({...d,data:JSON.parse(d.data)});},
+  zReplyWasSent(event){return typeof event==='string'&&db.prepare("SELECT 1 ok FROM gw_ig_outbox WHERE event=? AND status='sent'").get(event)?.ok===1;},
   zSaveDraft(k,token,sent,expires,data){db.prepare('INSERT INTO gw_ig_draft VALUES(?,?,?,?,?,NULL) ON CONFLICT(k) DO UPDATE SET token=excluded.token,sent=excluded.sent,expires=excluded.expires,data=excluded.data,folio=NULL').run(k,token,sent,expires,JSON.stringify(data));},
   zConfirm(k,folio,sent){db.prepare('UPDATE gw_ig_draft SET folio=?,sent=? WHERE k=?').run(folio,sent,k);},
   zQueue(event,account,conversation,reply,expires){db.prepare("INSERT INTO gw_ig_outbox VALUES(?,?,?,?,?,'pending')").run(event,account,conversation,reply,expires);},

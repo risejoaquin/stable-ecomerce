@@ -112,3 +112,98 @@ test('Instagram can lock a pilot to one observed conversation without importing 
  assert.match(await h.check(event('MENÚ')),/Jamón y queso/);
  assert.deepEqual(await h.orders(),[]);
 });
+
+test('Instagram natural: entiende la frase con errata y pregunta solo por efectivo antes de presentar resumen',async t=>{
+ const h=await harness(t,{instagramOrderQA:true});
+ assert.match(await h.check(event('MENÚ')),/Dime qué waffles quieres y si es para recoger o a domicilio/);
+ assert.match(await h.check(event('quiero in chicken waffle para recoger.')),/efectivo/i);
+ assert.equal((await h.orders()).length,0);
+ const text=await h.check(event('efectivo'));
+ assert.match(text,/Chicken Waffle Spicy Honey.*105\.00/);
+ const code=text.match(/CONFIRMO ([a-f\d]{8})/)[1];
+ assert.match(await h.check(event('CONFIRMO '+code)),/Folio/);
+ const [o]=await h.orders();
+ assert.equal(o.fulfillment,'pickup');assert.equal(o.details.name,'@tester');assert.equal(o.total,10500);
+});
+
+test('Instagram natural: una instrucción completa de efectivo confirma y una repetición semántica no duplica',async t=>{
+ const h=await harness(t,{instagramOrderQA:true});
+ const request='hola, buenas tardes, quiero un chicken waffle para recoger. Pago en efectivo';
+ const reply=await h.check(event(request));
+ assert.match(reply,/Pedido de prueba confirmado.*105\.00.*NO PREPARAR/);
+ assert.match(await h.check(event(request)),/ya se registró/);
+ const [order,...more]=await h.orders();assert.equal(more.length,0);assert.equal(order.total,10500);
+ assert.match(await h.check(event('ESTADO '+order.folio.slice(0,8))),/efectivo por cobrar/);
+ assert.match(await h.check(event('CANCELAR')),/ya fue registrado/);
+ assert.match(await h.check(event('NUEVO PEDIDO')),/Qué waffles/);
+ assert.match(await h.check(event(request)),/Pedido de prueba confirmado/);assert.equal((await h.orders()).length,2);
+});
+
+test('Instagram natural: el carrito múltiple domicilio pide dirección, nombre y efectivo de uno en uno',async t=>{
+ const h=await harness(t,{instagramOrderQA:true});
+ assert.match(await h.check(event('SÍ')),/No tengo una cotización activa/);
+ assert.match(await h.check(event('quiero chicken waffle y fresa y crema a domicilio')),/dirección/);
+ assert.match(await h.check(event('quiero hablar con un humano')),/No puedo garantizar/);
+ assert.match(await h.check(event('Calle de prueba 84')),/a nombre/i);
+ assert.match(await h.check(event('Joaquín de prueba')),/efectivo/);
+ assert.match(await h.check(event('pagar por transferencia')),/todavía no está habilitada/);
+ const text=await h.check(event('efectivo'));
+ assert.match(text,/Subtotal \$200\.00 · Envío \$40\.00 · Total \$240\.00 MXN/);
+ assert.equal((await h.orders()).length,0);
+ assert.match(await h.check(event('sí')),/Folio/);
+ const [o]=await h.orders();assert.equal(o.total,24000);assert.equal(o.details.name,'Joaquín de prueba');
+ assert.equal(o.details.address,'Calle de prueba 84');assert.equal(o.details.lines.length,2);
+});
+
+test('Instagram: edición, QR antiguo, cancelación, agotados, ambigüedad y otra cuenta no crean pedidos prematuros',async t=>{
+ const h=await harness(t,{instagramOrderQA:true});
+ assert.match(await h.check(event('quiero un pollo')),/Spicy Honey y Pollo BBQ/);
+ assert.match(await h.check(event('quiero uno de Nutella para recoger')),/No encontré ese waffle/);
+ assert.match(await h.check(event('quiero chicken waffle y Nutella para recoger')),/No añadí nada/);
+ h.db.saveMenu('pollo_bbq',{cents:10500,paused:true,revision:0});
+ assert.match(await h.check(event('quiero pollo bbq')),/no está disponible/);
+ assert.match(await h.check(event('quiero un chicken waffle para recoger')),/efectivo/i);
+ const first=await h.check(event('efectivo'));const c1=first.match(/CONFIRMO ([a-f\d]{8})/)[1];
+ assert.match(await h.check(event('EDITAR')),/en edición/);
+ assert.match(await h.check(event('SÍ')),/No tengo una cotización activa/);
+ const next=await h.check(event('agrega una fresa y crema'));const c2=next.match(/CONFIRMO ([a-f\d]{8})/)[1];assert.notEqual(c1,c2);
+ assert.match(await h.check(event('CONFIRMO '+c1)),/No tengo una cotización activa/);
+ assert.match(await h.check(event('CANCELAR')),/Borrador cancelado/);
+ assert.match(await h.check(event('CONFIRMO '+c2)),/No tengo una cotización activa/);
+ assert.deepEqual(await h.orders(),[]);
+});
+
+test('Instagram: datos de atención conocidos únicamente; no promete horarios ni cargos',async t=>{
+ const h=await harness(t,{instagramOrderQA:true});
+ for(const [input,answer] of [['¿Dónde están?',/No tengo una dirección/],['¿Cuánto tarda?',/No puedo confirmar horarios/],['¿Cómo pago?',/No se hacen cargos/],['No entiendo',/No entendí el mensaje/]]){
+  assert.match(await h.check(event(input)),answer);
+ }
+ assert.deepEqual(await h.orders(),[]);
+});
+
+test('un Sí no confirma si el resumen no fue aceptado por el proveedor, ni cuando expira',async t=>{
+ const h=await harness(t,{instagramOrderQA:true});
+ assert.match(await h.check(event('quiero chicken waffle')),/recoger o a domicilio/);
+ assert.match(await h.check(event('recoger')),/efectivo/i);
+ assert.equal((await h.deliver(event('efectivo'))).status,200);
+ const summary=h.db.zTake(Date.now(),cfg.accountId,instagramReplyPrefix(cfg));
+ const code=summary.reply.match(/CONFIRMO ([a-f\d]{8})/)[1];
+ assert.match(await h.check(event('SÍ')),/responde CONFIRMO/);
+ assert.equal((await h.orders()).length,0);
+ const key=createHash('sha256').update(JSON.stringify(['instagram-order-qa-v1',cfg.profileId,cfg.accountId,'ig-qa-fixture',cfg.allowedSender])).digest('hex');
+ const d=h.db.zDraft(key);
+ h.db.zSaveDraft(key,d.token,d.sent,Date.now()-1,d.data);
+ assert.match(await h.check(event('CONFIRMO '+code)),/No tengo una cotización activa/);
+ assert.deepEqual(await h.orders(),[]);
+});
+
+test('no crea carrito de dos waffles si individualmente hay stock pero comparten el último ingrediente',async t=>{
+ const h=await harness(t,{instagramOrderQA:true});
+ h.db.inventory.setupIngredient({id:'masa',name:'Masa QA',unit:'g'});
+ h.db.inventory.movement({requestId:randomUUID(),ingredientId:'masa',kind:'receipt',quantity:30});
+ for(const product of ['fresa','pollo_picante'])h.db.inventory.setRecipe(product,{ingredients:[{ingredientId:'masa',quantity:20}]});
+ assert.match(await h.check(event('Quiero chicken waffle y fresa para recoger. Pago en efectivo')),/ingredientes suficientes/);
+ assert.deepEqual(await h.orders(),[]);
+ assert.equal(h.db.inventory.dto().ingredients[0].quantity,30);
+ assert.equal(await h.claim(),null);
+});

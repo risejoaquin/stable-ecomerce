@@ -326,7 +326,7 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
     const {body,raw}=await jsonBody(req,128*1024);
     if(!validZernio(raw,req.headers['x-zernio-signature'],config.secret))throw err(401,'Firma Zernio no válida.');
     if(!validZernioEnvelope(body,req.headers))throw err(400,'Encabezados Zernio inválidos.');
-    const result=processZernio({db,body,...config,platform:whatsapp?'whatsapp':'instagram',instagramOrderQA:!whatsapp&&igOrderReady,onOrderConfirmed:printIfReady});
+    const result=processZernio({db,body,...config,platform:whatsapp?'whatsapp':'instagram',instagramOrderQA:!whatsapp&&igOrderReady,pickupAddress,onOrderConfirmed:printIfReady});
     if(!whatsapp&&config.allowedConversation){
      // Record only progress and matching predicates for the pilot, not contact IDs or contents.
      console.info('Instagram pilot',JSON.stringify({queued:!!result.queued,duplicate:!!result.duplicate,ignored:!!result.ignored,
