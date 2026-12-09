@@ -6,7 +6,7 @@ import {randomUUID,webcrypto} from 'node:crypto';
 import {catalog,menuDisplay} from '../domain.mjs';
 
 class Element {
- constructor(tag='div'){this.tagName=tag;this.children=[];this.handlers=new Map();this.value='';this.textContent='';}
+ constructor(tag='div'){this.tagName=tag;this.children=[];this.handlers=new Map();this.value='';this.textContent='';this.dataset={};}
  append(...nodes){this.children.push(...nodes);if(this.tagName==='select'&&!this.value)this.value=nodes.find(n=>n.tagName==='option')?.value??'';}
  replaceChildren(...nodes){this.children=[];this.append(...nodes);}
  cloneNode(deep){const clone=new Element(this.tagName);clone.textContent=this.textContent;if(deep)clone.children=this.children.map(node=>node.cloneNode(true));return clone;}
@@ -14,7 +14,9 @@ class Element {
  setAttribute(name,value){this[name]=value;}
  getAttribute(name){return this[name]??null;}
  removeAttribute(name){delete this[name];}
- focus(){this.focused=true;}
+ focus(options){this.focused=true;this.focusOptions=options;}
+ showModal(){this.open=true;}
+ close(){this.open=false;}
  async fire(type){return this.handlers.get(type)?.({currentTarget:this,submitter:this,preventDefault(){}});}
  text(){return [this.textContent,...this.children.flatMap(node=>node.text())].filter(Boolean);}
  find(predicate){return predicate(this)?this:this.children.map(node=>node.find(predicate)).find(Boolean);}
@@ -204,7 +206,7 @@ test('Inventario: captura entrada con idempotencia y edita receta sin modificar 
  assert.equal(moves[1].quantity,1500);assert.match(get('movement-list').text().join(' '),/Entrada · Harina/);
  get('recipe-quantity').value='100';await get('recipe-add').fire('click');await get('recipe-form').fire('submit');
  assert.deepEqual(savedRecipe,{ingredients:[{ingredientId:'harina',quantity:100}]});
- assert.match(get('recipe-availability').textContent,/15 disponibles/);
+ assert.match(get('recipe-availability').textContent,/Piezas con existencias actuales: 15/);
  assert.equal(data.ingredients[0].quantity,1500);
 });
 
@@ -285,9 +287,15 @@ test('Menú de Caja cambia precio y agotado manual y actualiza el selector de ve
  });
  await page.get('view-menu').fire('click');await new Promise(setImmediate);
  assert.equal(page.get('operator-menu').hidden,false);
- const view=page.get('operator-menu-list').children[0];
- view.find(n=>n.type==='number').value='112.50';view.find(n=>n.type==='checkbox').checked=true;
- await view.fire('submit');
+ const list=page.get('operator-menu-list'),view=list.children[0];
+ assert.equal(list.find(n=>n.tagName==='form'),undefined);
+ assert.match(view.text().join(' '),/95\.00.*Disponible/);
+ const edit=view.find(n=>n.textContent==='Editar');await edit.fire('click');
+ assert.equal(edit['aria-expanded'],'true');
+ const form=view.find(n=>n.tagName==='form');
+ form.find(n=>n.type==='number').value='112.50';form.find(n=>n.type==='checkbox').checked=true;
+ await form.fire('submit');
+ assert.equal(list.find(n=>n.tagName==='form'),undefined);
  assert.deepEqual(edited,{cents:11250,paused:true,revision:0});
  assert.match(page.get('operator-menu-message').textContent,/Menú actualizado/);
  assert.equal(page.get('pos-item').children[0].disabled,true);
@@ -616,4 +624,87 @@ test('Tienda: efectivo es optativo; un extra no inicia pedido sin waffle y domic
  assert.equal(request.expectedUnits.item_prueba,1300);
  assert.match(p.get('web-message').textContent,/Efectivo por cobrar.*Folio/);
  assert.equal(p.location.destination,undefined);
+});
+
+test('Pedidos: diálogo accesible, escape devuelve el foco y no desplaza el listado',async()=>{
+ const order={folio:'0ca84395-2222-4000-8888-0123456789ab',source:'web',payment:'paid',fulfillment:'pickup',fulfillmentStatus:'received',total:9500,details:{lines:[]},created:'2026-12-07T08:00:00Z'};
+ const [html,css]=await Promise.all(['index.html','style.css'].map(name=>readFile(new URL('../public/'+name,import.meta.url),'utf8')));
+ assert.match(html,/<dialog id="order-detail"[^>]+aria-labelledby="order-detail-title"/);
+ assert.match(css,/#order-detail\{[^}]+max-height:[^}]+overflow:auto/);
+ const page=await pilotPage('pos','',path=>{
+  if(path==='/api/catalog')return {catalog,stripe:true};
+  if(path==='/api/operators/session')return {authenticated:true};
+  if(path==='/api/operators/orders')return {orders:[order]};
+  throw Error('Solicitud inesperada');
+ });
+ await page.get('view-crm').fire('click');
+ const opener=page.get('orders').find(n=>n['aria-label']==='Ver pedido 0CA84395'),detail=page.get('order-detail');
+ assert.equal(opener['aria-haspopup'],'dialog');
+ await opener.fire('click');
+ assert.equal(detail.open,true);assert.equal(detail.hidden,false);
+ const titled=detail.find(n=>n.id==='order-detail-title'),close=detail.find(n=>n['aria-label']==='Cerrar detalle del pedido');
+ assert.equal(titled.textContent,'Pedido 0CA84395');
+ assert.equal(close.focusOptions.preventScroll,true);
+ await detail.fire('cancel');
+ assert.equal(detail.open,false);assert.equal(detail.hidden,true);
+ assert.equal(opener.focusOptions.preventScroll,true);
+});
+
+test('Menú: agregar producto abre un solo formulario y permite dar de alta un extra',async()=>{
+ const rows=catalog.map(p=>({...p,revision:0,available:null}));
+ let added;
+ const page=await pilotPage('pos','',(path,options)=>{
+  if(path==='/api/catalog'||path==='/api/operators/menu')return {catalog:rows,stripe:true};
+  if(path==='/api/operators/session')return {authenticated:true};
+  if(path==='/api/operators/orders')return {orders:[]};
+  if(/^\/api\/operators\/menu\/item_[a-f0-9]{24}$/.test(path)){
+   added=JSON.parse(options.body);
+   return {catalog:[...rows,{id:path.split('/').at(-1),...added.details,cents:added.cents,available:null}]};
+  }
+  throw Error('Solicitud inesperada');
+ });
+ await page.get('view-menu').fire('click');await new Promise(setImmediate);
+ const list=page.get('operator-menu-list'),add=page.get('operator-menu-add'),first=list.children[0];
+ await first.find(n=>n.textContent==='Editar').fire('click');
+ assert.notEqual(first.find(n=>n.tagName==='form'),undefined);
+ await add.fire('click');
+ assert.equal(first.find(n=>n.tagName==='form'),undefined);
+ const draft=page.get('operator-menu-new').find(n=>n.tagName==='form');
+ draft.find(n=>n.tagName==='input'&&n.required&&n.type!=='number').value='Extra de prueba';
+ draft.find(n=>n.tagName==='input'&&n.type==='number').value='12.50';
+ draft.find(n=>n.tagName==='select').value='topping';
+ await draft.fire('submit');
+ assert.equal(added.create,true);assert.equal(added.details.kind,'topping');assert.equal(added.cents,1250);
+ assert.equal(page.get('operator-menu-new').hidden,true);
+ assert.match(list.text().join(' '),/Extra de prueba.*Extra · \$12\.50/);
+});
+
+test('Instagram: separa efectivo por cobrar de histórico impago y reserva la comanda manual',async()=>{
+ const folio='0ca84395-2222-4000-8888-0123456789ab',old='bc123456-2222-4000-8888-0123456789ab';
+ const data={folio,source:'instagram',payment:'cash',checkoutStatus:'cash_due',fulfillment:'pickup',fulfillmentStatus:'ready_pickup',total:9500,details:{lines:[{name:'Waffle de prueba',quantity:1,unit:9500}]},created:'2026-12-07T08:00:00Z'};
+ const requests=[],printed=[];let page,blocked=true;
+ page=await pilotPage('pos','',(path,options)=>{
+  if(path==='/api/catalog')return {catalog,stripe:true};
+  if(path==='/api/operators/session')return {authenticated:true};
+  if(path==='/api/operators/orders')return {orders:[data,{...data,folio:old,payment:'unpaid',checkoutStatus:undefined,fulfillmentStatus:'awaiting_payment'}]};
+  if(path==='/api/operators/orders/'+folio+'/print-manual'){
+   requests.push(options.method);return blocked?{httpError:409,error:'Impresión Instagram de prueba desactivada.',code:'instagram_print_qa_disabled'}:{printStatus:'queued'};
+  }
+  throw Error('Solicitud inesperada');
+ },{window:{print(){printed.push(page.get('print-receipt').text().join(' '));}}});
+ await page.get('view-crm').fire('click');
+ const orders=page.get('orders'),detail=page.get('order-detail');
+ await orders.find(n=>n['aria-label']==='Ver pedido BC123456').fire('click');
+ assert.equal(detail.find(n=>n.textContent==='Imprimir comanda de cocina'),undefined);
+ await detail.fire('cancel');
+ const filter=page.get('crm-pay');filter.value='cash_due';await filter.fire('input');
+ assert.equal(orders.find(n=>n['aria-label']==='Ver pedido BC123456'),undefined);
+ await orders.find(n=>n['aria-label']==='Ver pedido 0CA84395').fire('click');
+ assert.match(detail.text().join(' '),/Efectivo por cobrar/);
+ await detail.find(n=>n.textContent==='Imprimir comanda de cocina').fire('click');
+ assert.deepEqual(requests,['POST']);assert.equal(printed.length,0);
+ assert.match(page.get('crm-message').textContent,/desactivada/);
+ blocked=false;await detail.find(n=>n.textContent==='Imprimir comanda de cocina').fire('click');
+ assert.deepEqual(requests,['POST','POST']);
+ assert.match(printed[0],/COMANDA PRUEBA · INSTAGRAM · NO PREPARAR/);
 });
