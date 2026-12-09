@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createHmac,randomUUID} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
-import {mkdtempSync,rmSync} from 'node:fs';
+import {mkdtempSync,rmSync,mkdirSync,existsSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {openStore} from '../store.mjs';
@@ -155,10 +155,43 @@ test('migración de SQLite conserva pedidos, estado y referencia de la cola de i
   assert.equal(migrated.folio(folio).fulfillment_stage,'preparing');
   assert.equal(migrated.folio(folio).stripe_session,'cs_test_previous');
   assert.equal(migrated.print.state(request_id,Date.now()),'spooled');
+  const saved=new DatabaseSync(path+'.pre-wa-v1.sqlite',{readOnly:true});
+  try{
+   assert.doesNotMatch(saved.prepare("SELECT sql FROM sqlite_schema WHERE name='gw_orders'").get().sql,/'whatsapp'/);
+   assert.equal(saved.prepare('SELECT stripe_session FROM gw_orders WHERE folio=?').get(folio).stripe_session,'cs_test_previous');
+   assert.equal(saved.prepare('SELECT state FROM gw_kitchen_print_jobs WHERE order_id=?').get(request_id).state,'spooled');
+  }finally{saved.close();}
+  assert.equal(existsSync(path+'.pre-wa-v1.sqlite.part'),false);
   assert.equal(migrated.put({request_id:randomUUID(),folio:randomUUID(),created,source:'whatsapp',payment:'cash',fulfillment:'pickup',
    total_minor:9500,fingerprint:'new',details:{lines:[]}}).source,'whatsapp');
   migrated.close();migrated=null;
   migrated=openStore(path);
   assert.equal(migrated.list().length,2);
+  const unchanged=new DatabaseSync(path+'.pre-wa-v1.sqlite',{readOnly:true});
+  try{assert.equal(unchanged.prepare('SELECT count(*) n FROM gw_orders').get().n,1);}finally{unchanged.close();}
  }finally{db?.close();migrated?.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+
+test('si la copia SQLite pre-migración no puede publicarse, el arranque conserva la base antigua',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'gw-wa-backup-fail-')),path=join(dir,'app.db'),backup=path+'.pre-wa-v1.sqlite';
+ const legacy=new DatabaseSync(path);
+ try{
+  legacy.exec(`CREATE TABLE gw_orders(
+   request_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, folio TEXT UNIQUE NOT NULL,
+   created TEXT NOT NULL, source TEXT NOT NULL CHECK (source IN ('web','pos','instagram')),
+   payment TEXT NOT NULL CHECK(payment IN ('unpaid','paid','cash')),
+   fulfillment TEXT NOT NULL,total_minor INTEGER NOT NULL,payload TEXT NOT NULL,stripe_session TEXT UNIQUE);`);
+  legacy.prepare('INSERT INTO gw_orders VALUES(?,?,?,?,?,?,?,?,?,?)').run(randomUUID(),'old',randomUUID(),new Date().toISOString(),'web','paid','pickup',9500,'{}','cs_test_old');
+ }finally{legacy.close();}
+ try{
+  mkdirSync(backup); // A directory cannot be replaced by SQLite's backup file.
+  assert.throws(()=>openStore(path),/La migración no se inició/);
+  assert.equal(existsSync(backup+'.part'),false);
+  const stillOld=new DatabaseSync(path,{readOnly:true});
+  try{
+   assert.doesNotMatch(stillOld.prepare("SELECT sql FROM sqlite_schema WHERE name='gw_orders'").get().sql,/'whatsapp'/);
+   assert.equal(stillOld.prepare('SELECT total_minor FROM gw_orders').get().total_minor,9500);
+  }finally{stillOld.close();}
+ }finally{rmSync(dir,{recursive:true,force:true});}
 });

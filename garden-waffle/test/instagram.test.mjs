@@ -12,7 +12,7 @@ test('sólo acepta la firma HMAC del cuerpo exacto',()=>{
  assert.equal(validZernio(Buffer.concat([body,Buffer.from(' ')]),sig,secret),false);
 });
 test('ignora cuenta ajena, remitente no habilitado, mensajes propios y simulaciones del proveedor',()=>{
- const db=openStore(':memory:'),opts={db,now,accountId:'acct',profileId:'profile',allowedSender:'tester'};
+ const db=openStore(':memory:'),opts={db,now,accountId:'acct',profileId:'profile',allowedSender:'tester',instagramOrderQA:true};
  try{
   assert.equal(processZernio({...opts,body:{...make('1','MENU'),account:{accountId:'other',profileId:'profile'}}}).ignored,true);
   assert.equal(processZernio({...opts,body:{...make('1','MENU'),account:{accountId:'acct',profileId:'other'}}}).ignored,true);
@@ -27,9 +27,9 @@ test('ignora cuenta ajena, remitente no habilitado, mensajes propios y simulacio
  }finally{db.close();}
 });
 test('cotiza entrega, confirma pendiente de cobro y no duplica el pedido',()=>{
- const db=openStore(':memory:'),opts={db,now,accountId:'acct',profileId:'profile',allowedSender:'tester'};
+ const db=openStore(':memory:'),opts={db,now,accountId:'acct',profileId:'profile',allowedSender:'tester',instagramOrderQA:true};
  try{
-  const first=make('1','PEDIDO; Producto: fresa; Cantidad: 1; Modalidad: entrega; Nombre: Prueba; Dirección: Calle ficticia');
+  const first=make('1','PEDIDO; Producto: fresa; Cantidad: 1; Modalidad: entrega; Nombre: Prueba; Dirección: Calle ficticia; Pago: efectivo');
   assert.equal(processZernio({...opts,body:first}).queued,true);
   assert.equal(processZernio({...opts,body:first}).duplicate,true);
   const reply=db.zTake(now).reply;
@@ -40,7 +40,7 @@ test('cotiza entrega, confirma pendiente de cobro y no duplica el pedido',()=>{
   assert.equal(processZernio({...opts,body:confirm}).duplicate,true);
   assert.equal(processZernio({...opts,body:make('3','CONFIRMO '+token,2)}).queued,true);
   assert.equal(db.list().length,1);
-  assert.equal(db.list()[0].payment,'unpaid');
+  assert.equal(db.list()[0].payment,'cash');
   assert.equal(db.list()[0].source,'instagram');
   assert.equal(db.list()[0].total_minor,13500);
  }finally{db.close();}
@@ -49,13 +49,13 @@ test('pedido confirmado se mantiene al volver a abrir el archivo SQLite',async()
  const {mkdtempSync,rmSync}=await import('node:fs');const {tmpdir}=await import('node:os');const {join}=await import('node:path');
  const tmp=mkdtempSync(join(tmpdir(),'gw-'));const file=join(tmp,'db.sqlite');let db=openStore(file);
  try{
-  const opts={db,now,accountId:'acct',profileId:'profile',allowedSender:'tester'};
-  processZernio({...opts,body:make('1','PEDIDO; Producto: pollo_picante; Cantidad: 1; Modalidad: recoger; Nombre: Prueba')});
+  const opts={db,now,accountId:'acct',profileId:'profile',allowedSender:'tester',instagramOrderQA:true};
+  processZernio({...opts,body:make('1','PEDIDO; Producto: pollo_picante; Cantidad: 1; Modalidad: recoger; Nombre: Prueba; Pago: efectivo')});
   const key=/CONFIRMO ([\da-f]{8})/.exec(db.zTake(now).reply)[1];
   processZernio({...opts,body:make('2','CONFIRMO '+key,1)});
   const [o]=db.list();db.close();db=openStore(file);
   assert.equal(db.folio(o.folio).total_minor,10500);
-  assert.equal(db.folio(o.folio).payment,'unpaid');
+  assert.equal(db.folio(o.folio).payment,'cash');
  }finally{db.close();rmSync(tmp,{force:true,recursive:true});}
 });
 
@@ -96,14 +96,14 @@ test('salida sólo alcanza la cuenta del piloto y no sigue redirecciones',async(
 });
 
 test('Instagram de prueba no crea pedido si la receta se agota tras cotizar',()=>{
- const db=openStore(':memory:'),opts={db,now,accountId:'acct',profileId:'profile',allowedSender:'tester'};
+ const db=openStore(':memory:'),opts={db,now,accountId:'acct',profileId:'profile',allowedSender:'tester',instagramOrderQA:true};
  try{
   db.zTransaction(()=>{
    db.inventory.setupIngredient({id:'masa',name:'Masa',unit:'g'});
    db.inventory.setRecipe('fresa',{ingredients:[{ingredientId:'masa',quantity:20}]});
    db.inventory.movement({requestId:randomUUID(),ingredientId:'masa',kind:'receipt',quantity:20});
   });
-  processZernio({...opts,body:make('1','PEDIDO; Producto: fresa; Cantidad: 1; Modalidad: recoger; Nombre: QA')});
+  processZernio({...opts,body:make('1','PEDIDO; Producto: fresa; Cantidad: 1; Modalidad: recoger; Nombre: QA; Pago: efectivo')});
   const token=/CONFIRMO ([\da-f]{8})/.exec(db.zTake(now).reply)[1];
   db.zTransaction(()=>db.inventory.movement({requestId:randomUUID(),ingredientId:'masa',kind:'adjustment',quantity:-20,note:'Conteo de QA'}));
   processZernio({...opts,body:make('2','CONFIRMO '+token,1)});
@@ -112,8 +112,8 @@ test('Instagram de prueba no crea pedido si la receta se agota tras cotizar',()=
  }finally{db.close();}
 });
 test('Instagram rechaza una confirmación con precio desactualizado y cotiza el nuevo precio',()=>{
- const db=openStore(':memory:'),opts={db,now,accountId:'acct',profileId:'profile',allowedSender:'tester'};
- const draft='PEDIDO; Producto: fresa; Cantidad: 1; Modalidad: recoger; Nombre: Prueba';
+ const db=openStore(':memory:'),opts={db,now,accountId:'acct',profileId:'profile',allowedSender:'tester',instagramOrderQA:true};
+ const draft='PEDIDO; Producto: fresa; Cantidad: 1; Modalidad: recoger; Nombre: Prueba; Pago: efectivo';
  try{
   processZernio({...opts,body:make('1',draft)});
   const token=/CONFIRMO ([\da-f]{8})/.exec(db.zTake(now).reply)[1];
