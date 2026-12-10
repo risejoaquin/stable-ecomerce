@@ -1,0 +1,46 @@
+name: Archive Garden Waffle pilot v0.1.0
+
+on:
+  push:
+    branches: ['release/archive-garden-waffle-v0-1-0']
+    paths: ['.github/workflows/archive-garden-waffle-v0.1.0.yml']
+
+permissions:
+  contents: write
+
+jobs:
+  archive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: v0.1.0
+      TARGET: 7263bee7d8f89afa0af32295b71a88a864e0a903
+    steps:
+      - name: Verify and publish the archived pilot only
+        shell: bash
+        run: |
+          set -euo pipefail
+          endpoint="repos/$GITHUB_REPOSITORY"
+          test "$GITHUB_REPOSITORY" = risejoaquin/stable-ecomerce
+          existing="$(gh api "$endpoint/git/matching-refs/tags/$TAG" --jq '.[] | select(.ref == "refs/tags/v0.1.0") | .object.sha')"
+          if [ -z "$existing" ]; then
+            gh api --method POST "$endpoint/git/refs" -f ref="refs/tags/$TAG" -f sha="$TARGET" --jq .ref
+          else
+            test "$existing" = "$TARGET"
+          fi
+          test "$(gh api "$endpoint/git/ref/tags/$TAG" --jq .object.sha)" = "$TARGET"
+
+          existing_release="$(gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName --jq '.[] | select(.tagName == "v0.1.0") | .tagName')"
+          if [ -z "$existing_release" ]; then
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --latest=false --prerelease \
+              --title 'Garden Waffle v0.1.0 · Piloto inicial' --notes-file - <<'EOF'
+          Versión preliminar archivada después del desarrollo. La fecha de publicación es la que registra GitHub; no se publicó al momento de integrar el piloto.
+
+          Este corte corresponde al PR #42, integrado el 7 de diciembre de 2026 a las 12:33, hora de Sonora (19:33 UTC), en el commit `7263bee7d8f89afa0af32295b71a88a864e0a903`.
+
+          Alcance: revisión del piloto de tienda, Caja y Cocina. El PR registra 73 de 73 pruebas locales aprobadas. No es una certificación de producción ni cambia el despliegue actual, la rama principal o la versión v1.0.0.
+          EOF
+          fi
+
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json tagName,isDraft,isPrerelease,url,publishedAt
