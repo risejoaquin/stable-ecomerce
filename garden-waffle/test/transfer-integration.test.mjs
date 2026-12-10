@@ -115,3 +115,19 @@ test('signed Instagram transfer request reaches Caja as unpaid, rejects a forged
  assert.equal((await h.claim())?.folio,o.folio);
  assert.equal(await h.claim(),null);
 });
+
+test('the same credited reference cannot pay another folio or print its ticket',async t=>{
+ const h=await setup(t);
+ const first=h.register('1'.repeat(64)),second=h.register('2'.repeat(64));
+ const credited={decision:'approve',creditedAmountCents:9500,creditedReference:'QA-DUPLICATE-FOLIO'};
+ assert.equal((await h.review(first,{...credited,requestId:randomUUID()})).status,200);
+ const denied=await h.review(second,{...credited,requestId:randomUUID()});
+ assert.equal(denied.status,409);
+ assert.equal((await denied.json()).code,'transfer_credit_used');
+ assert.equal(h.db.folio(second.folio).payment,'unpaid');
+ assert.equal((await h.claim()).folio,first.folio);
+ assert.equal(await h.claim(),null);
+ assert.equal((await h.review(second,{...credited,creditedReference:'QA-DISTINCT-FOLIO',requestId:randomUUID()})).status,200);
+ assert.equal((await h.claim()).folio,second.folio);
+ assert.equal(await h.claim(),null);
+});
