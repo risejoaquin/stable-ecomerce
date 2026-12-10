@@ -933,8 +933,11 @@ test('la alerta de la comandera sigue visible en Cocina, Menú e Inventario; con
  assert.equal(page.get('print-monitor').hidden,false);
  assert.match(page.get('print-monitor-title').textContent,/sin conexión/);
  assert.equal(page.get('print-monitor-help').hidden,false);
+ const native=page.get('print-monitor-reconnect');
+ assert.equal(native.hidden,false);await native.fire('click');
+ assert.match(page.get('print-monitor-check-note').textContent,/Si el navegador pregunta/);
  const check=page.get('print-monitor-check'),checkNote=page.get('print-monitor-check-note');
- assert.notEqual(checkNote.hidden,false);
+ assert.equal(checkNote.hidden,false);
  const verifying=check.fire('click');
  assert.match(checkNote.textContent,/Comprobando conexión/);
  await verifying;
@@ -957,6 +960,7 @@ test('la alerta de la comandera sigue visible en Cocina, Menú e Inventario; con
  await page.get('print-monitor-check').fire('click');await turn();
  assert.match(page.get('print-monitor-title').textContent,/activo/);
  assert.match(checkNote.textContent,/Revisión a las .*Conector activo/);
+ assert.equal(native.hidden,true);
  assert.equal(page.get('print-monitor-orders').hidden,true);
  assert.equal(page.get('print-monitor-help').hidden,true);
 });

@@ -494,6 +494,7 @@ async function startOperators() {
  const actions={preparing:'Marcar en preparación',ready_pickup:'Marcar listo para recoger',out_for_delivery:'Marcar en reparto',completed:'Completar entrega'};
  const stockLabels={untracked:'Sin receta',deducted:'Descontado',hold:'Retenido por stock'};
  const printerConnection=$('printer-connection'),receiptQueue=$('receipt-queue-status');
+ const printMonitorReconnect=$('print-monitor-reconnect');
  const printMonitorHelp=$('print-monitor-help'),printMonitorCheck=$('print-monitor-check'),printMonitorCheckNote=$('print-monitor-check-note');
  const printMonitor=$('print-monitor'),printMonitorTitle=$('print-monitor-title'),printMonitorDetail=$('print-monitor-detail'),printMonitorOrders=$('print-monitor-orders');
  let receiptOrder=null,printPoll=null,connectionLoaded=false,printReading=false,printRerun=false;
@@ -916,6 +917,7 @@ async function startOperators() {
   if(printMonitorTitle.textContent!==heading)printMonitorTitle.textContent=heading;
   if(printMonitorDetail.textContent!==details)printMonitorDetail.textContent=details;
   printMonitorOrders.hidden=state==='connected'&&!pending&&!review;
+  if(printMonitorReconnect)printMonitorReconnect.hidden=state!=='offline';
   if(printMonitorHelp){printMonitorHelp.hidden=!['offline','queue_unavailable','unknown'].includes(state);if(printMonitorHelp.hidden)printMonitorHelp.open=false;}
  }
  printMonitorOrders?.addEventListener('click',()=>{
@@ -931,6 +933,11 @@ async function startOperators() {
   printMonitorCheckNote.hidden=false;
   printMonitorCheckNote.textContent='Revisión a las '+time+': '+result[state];
  }
+ printMonitorReconnect?.addEventListener('click',()=>{
+  if(!printMonitorCheckNote)return;
+  printMonitorCheckNote.hidden=false;
+  printMonitorCheckNote.textContent='Si el navegador pregunta, elige Abrir. Caja actualizará el estado cuando Windows vuelva a conectar.';
+ });
  printMonitorCheck?.addEventListener('click',async()=>{stopPrintPolling();await checkPrinter(true);});
  function schedulePrintPolling(delay){
   if(active&&!document.hidden&&window.setTimeout&&printPoll===null){

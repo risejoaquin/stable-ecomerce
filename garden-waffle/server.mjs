@@ -294,6 +294,12 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
     if(!db.zTransaction(()=>db.print.finish(body.folio,body.lease,body.result,printNow())))throw err(409,'Este envío ya no está activo.');
     return respond(200,{ok:true});
    }
+   if(m==='GET'&&p==='/api/operators/printing/instalar-reconexion'){
+    checkOps(req);
+    const installer=await readFile(new URL('./scripts/instalar-reconexion.ps1',import.meta.url));
+    res.writeHead(200,{'Content-Type':'application/octet-stream','Cache-Control':'no-store','Content-Disposition':'attachment; filename="instalar-reconexion.ps1"'});
+    return res.end(installer);
+   }
    if(m==='GET'&&p==='/api/operators/printing'){
     checkOps(req);
     const params=new URL(req.url,'http://localhost').searchParams,folio=params.get('folio');

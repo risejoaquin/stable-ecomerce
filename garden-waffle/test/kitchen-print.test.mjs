@@ -180,3 +180,19 @@ test('el interruptor informa solo los canales configurados sin anunciar WhatsApp
  assert.deepEqual(await (await fetch(url+'/api/operators/shop',{method:'POST',headers,body:'{"ordersOpen":false}'})).json(),{ordersOpen:false,channels:['web','instagram']});
  assert.equal(db.ordersOpen(),false);
 });
+
+test('acceso Windows es una descarga de Caja y solo abre una tarea fija',async t=>{
+ const h=await harness(t);
+ const base=new URL((await h.printing()).url).origin;
+ const route=base+'/api/operators/printing/instalar-reconexion';
+ assert.equal((await fetch(route)).status,401);
+ const response=await fetch(route,{headers:h.ops});
+ assert.equal(response.status,200);
+ assert.match(response.headers.get('content-disposition'),/attachment; filename="instalar-reconexion.ps1"/);
+ assert.equal(response.headers.get('cache-control'),'no-store');
+ const script=await response.text();
+ assert.match(script,/scheduler|Schedule.Service/i);
+ assert.match(script,/GetTask\("Garden Waffles - Comandera"\)/);
+ assert.match(script,/If task.State <> 4 Then\s+task.Run Empty/);
+ assert.doesNotMatch(script,/Read-Host|WScript.Arguments|Invoke-Expression|Bearer/);
+});

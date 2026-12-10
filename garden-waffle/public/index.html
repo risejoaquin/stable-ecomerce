@@ -47,13 +47,15 @@
   <aside id="print-monitor" class="print-monitor" aria-label="Estado de la comandera" hidden>
     <div id="print-monitor-copy" role="status" aria-live="polite"><strong id="print-monitor-title"></strong><p id="print-monitor-detail"></p></div>
     <div class="print-monitor-actions">
+      <a id="print-monitor-reconnect" class="btn" href="gardenwaffles-print://reconectar" hidden>Reconectar en Windows</a>
       <button id="print-monitor-check" class="outline" type="button">Comprobar conexión</button>
       <button id="print-monitor-orders" class="outline" type="button" hidden>Ver pedidos</button>
     </div>
     <p id="print-monitor-check-note" class="print-check-note" role="status" aria-live="polite" hidden></p>
     <details id="print-monitor-help" class="print-monitor-help" hidden>
       <summary>Cómo reconectar en Windows</summary>
-      <p>Si el conector dejó de correr, abre PowerShell en la PC conectada a la POS-58 y ejecuta:</p>
+      <p>En la PC de la POS-58, <a href="/api/operators/printing/instalar-reconexion">descarga el acceso de reconexión</a> e instálalo una sola vez. No pide el token de nuevo.</p>
+      <p>Si prefieres iniciarlo manualmente, abre PowerShell en esa PC y ejecuta:</p>
       <code>Start-ScheduledTask -TaskName 'Garden Waffles - Comandera'</code>
       <p>Si ya está en ejecución, revisa internet, el cable USB y la cola de la POS-58. No abras otro conector. Después, pulsa «Comprobar conexión».</p>
     </details>
