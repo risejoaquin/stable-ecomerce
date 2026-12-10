@@ -15,6 +15,13 @@ permissions:
 
 jobs:
   production-smoke:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.deployment_status.state == 'success' &&
+      (github.event.deployment_status.environment_url == 'https://selfcaresinners.com' ||
+      startsWith(github.event.deployment_status.environment_url, 'https://selfcaresinners.com/') ||
+      github.event.deployment_status.target_url == 'https://selfcaresinners.com' ||
+      startsWith(github.event.deployment_status.target_url, 'https://selfcaresinners.com/')))
     runs-on: windows-latest
     timeout-minutes: 10
     environment:
