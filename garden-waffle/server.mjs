@@ -10,7 +10,7 @@ import {openStore} from './store.mjs';
 import {makeStripeRefunds} from './refunds.mjs';
 import {makeOperatorAuth} from './operators-auth.mjs';
 import {validZernio,processZernio,startZernioOutbox,isZernioPilotReady,validZernioEnvelope,instagramReplyPrefix} from './instagram.mjs';
-const urls={'/caja':['index.html','text/html; charset=utf-8'],'/':['index.html','text/html; charset=utf-8'],'/app.mjs':['app.mjs','text/javascript; charset=utf-8'],'/style.css':['style.css','text/css; charset=utf-8'],'/brand/garden-waffles.png':['brand/garden-waffles.png','image/png']};
+const urls={'/informacion':['informacion.html','text/html; charset=utf-8'],'/favicon.ico':['brand/favicon.ico','image/x-icon'],'/brand/favicon.svg':['brand/favicon.svg','image/svg+xml'],'/brand/apple-touch-icon.png':['brand/apple-touch-icon.png','image/png'],'/caja':['index.html','text/html; charset=utf-8'],'/':['index.html','text/html; charset=utf-8'],'/app.mjs':['app.mjs','text/javascript; charset=utf-8'],'/style.css':['style.css','text/css; charset=utf-8'],'/brand/garden-waffles.png':['brand/garden-waffles.png','image/png']};
 const menuPhotos={
  fresa:['fresa-y-crema','Waffle con fresas y crema'],
  pollo_picante:['chicken-spicy-honey','Waffle con pollo crujiente y miel picante'],
@@ -611,7 +611,7 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
     });
     return respond(200,pos?{...staffOrder(o),printerConnection:printHealth()}:cashWeb?publicOrder(o):{...publicOrder(o),url:await checkout(o)});
    }
-   if(m==='GET'&&urls[p]){const [f,mime]=urls[p];const buf=await readFile(new URL('./public/'+f,import.meta.url));res.writeHead(200,{'Content-Type':mime,'Cache-Control':f==='index.html'?'no-store':'no-cache'});res.end(p==='/caja'?buf.toString('utf8').replace('data-page="store"','data-page="pos"'):buf);return;}
+   if(m==='GET'&&urls[p]){const [f,mime]=urls[p];const buf=await readFile(new URL('./public/'+f,import.meta.url));res.writeHead(200,{'Content-Type':mime,'Cache-Control':f.endsWith('.html')?'no-store':'no-cache'});res.end(p==='/caja'?buf.toString('utf8').replace('data-page="store"','data-page="pos"'):buf);return;}
    return respond(404,{error:'Ruta no encontrada.'});
   }catch(e){return respond(e.status??500,{error:e.status?e.message:'No se pudo completar la solicitud.',...(e.code&&e.status?{code:e.code}:{}),...(e.folio&&e.status?{folio:e.folio}:{})});}
  });

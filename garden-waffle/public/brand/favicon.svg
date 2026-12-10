@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="Garden Waffles">
+  <defs>
+    <clipPath id="waffle"><circle cx="16" cy="15.5" r="11.2"/></clipPath>
+  </defs>
+  <circle cx="16" cy="17" r="13" fill="#b96924" stroke="#542d1a" stroke-width="1.8"/>
+  <circle cx="16" cy="15.5" r="13" fill="#f2ad49" stroke="#542d1a" stroke-width="1.8"/>
+  <path d="M5 7h22M4 13h24M4 19h24M5 25h22M7 4v24M13 4v24M19 4v24M25 4v24" clip-path="url(#waffle)" fill="none" stroke="#98531d" stroke-width="1.6"/>
+  <path d="m12.7 18.3 6-3.1 5.8 3.4v4l-6 3-5.8-3.1z" fill="#ffd975" stroke="#542d1a" stroke-width="1.1" stroke-linejoin="round"/>
+  <path d="m12.9 18.4 5.7-3 5.6 3.3-5.8 3z" fill="#fff0b0"/>
+  <path d="M18.4 21.7v3.4" stroke="#d58c36" stroke-width=".9"/>
+  <path d="M12.6 9.4c-4.7-1.6-6.7 1.6-5.4 4.8.8 2 3.6 3.7 5.1 3.4s4.7-4.7 3.8-6.7c-.5-1.2-1.6-1.4-3.5-1.5z" fill="#d64a43" stroke="#542d1a" stroke-width="1.1"/>
+  <path d="m10 8.3 2.5 1.9 2.1-2.1" fill="none" stroke="#426047" stroke-linecap="round" stroke-width="1.6"/>
+  <path d="m10.2 12.3.1.2m2.4.6.1.2m-1.8 1.7.1.2" stroke="#ffe0a0" stroke-width="1.05" stroke-linecap="round"/>
+  <circle cx="21.1" cy="12" r="2.8" fill="#465876" stroke="#542d1a" stroke-width="1.1"/>
+  <circle cx="20.3" cy="11.2" r=".7" fill="#899eb2"/>
+</svg>
