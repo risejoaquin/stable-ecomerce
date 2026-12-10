@@ -20,6 +20,7 @@ class Element {
  async fire(type){return this.handlers.get(type)?.({currentTarget:this,submitter:this,preventDefault(){}});}
  text(){return [this.textContent,...this.children.flatMap(node=>node.text())].filter(Boolean);}
  find(predicate){return predicate(this)?this:this.children.map(node=>node.find(predicate)).find(Boolean);}
+ contains(node){return node===this||this.children.some(child=>child.contains?.(node));}
 }
 
 test('POS: calibración y reimpresión solo abren el diálogo y conservan folio y totales',async()=>{
@@ -819,4 +820,36 @@ test('Caja avisa y suena sin recargar; abre el folio sin aprobar ni imprimir',as
  assert.equal(get('transfer-monitor-open').hidden,true);assert.equal(beeps,6);
  await get('sign-out').fire('click');
  assert.equal(get('operator-panel').hidden,true);assert.equal([...timers.values()].some(x=>x.ms===10000),false);
+});
+
+test('Caja distingue referencia duplicada y comprobante cambiado; conserva el pedido pendiente',async()=>{
+ const folio='aabbccdd-2222-4000-8888-0123456789ab';
+ const pending={folio,source:'instagram',payment:'unpaid',paymentMethod:'transfer',fulfillment:'pickup',fulfillmentStatus:'awaiting_payment',created:'2026-12-10T01:00:00Z',total:10500,transferReview:{status:'pendingReview',hasReceipt:true,receiptVersion:'first-proof'},details:{lines:[]}};
+ let order=pending,fail='transfer_credit_used',writes=0;
+ const page=await pilotPage('pos','',(path,options)=>{
+  if(path==='/api/catalog')return {catalog};
+  if(path==='/api/operators/orders')return {orders:[order]};
+  if(path.endsWith('/transfer-review')){
+   writes++;assert.equal(JSON.parse(options.body).receiptVersion,'first-proof');
+   return {httpError:409,code:fail,error:'Este error lo devuelve el servidor'};
+  }
+  return {};
+ },{window:{confirm:()=>true}});
+ const {get}=page;await get('view-crm').fire('click');
+ await get('orders').find(n=>n['aria-label']==='Ver pedido AABBCCDD').fire('click');
+ const detail=get('order-detail');
+ const amount=detail.find(n=>n.placeholder==='0.00'),ref=detail.find(n=>n.placeholder==='Referencia del abono');
+ amount.value='105';ref.value='QA-USED';await ref.fire('input');
+ const approve=detail.find(n=>n.textContent==='Confirmar transferencia');
+ await approve.fire('click');
+ const feedback=detail.find(n=>n.className==='transfer-feedback');
+ const reload=detail.find(n=>n.textContent==='Actualizar comprobante');
+ assert.match(feedback.textContent,/referencia ya se usó en otro pedido/);
+ assert.equal(feedback.focused,true);assert.equal(reload.hidden,true);assert.equal(ref.value,'QA-USED');
+ assert.match(get('orders').text().join(' '),/requiere cotejo/);
+ fail='STALE_TRANSFER_RECEIPT';order={...pending,transferReview:{...pending.transferReview,receiptVersion:'new-proof'}};
+ await approve.fire('click');
+ assert.match(feedback.textContent,/Llegó otro comprobante/);assert.equal(reload.hidden,false);
+ await reload.fire('click');assert.equal(writes,2);
+ assert.equal(get('order-detail').open,true);assert.equal(detail.find(n=>n.placeholder==='Referencia del abono').value,'');
 });

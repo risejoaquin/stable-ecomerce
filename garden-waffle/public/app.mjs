@@ -928,7 +928,7 @@ async function startOperators() {
    previewBox.append(image);
   });
   preview.className='outline';
-  const previewBox=el('div'),feedback=el('p','','transfer-feedback');feedback.setAttribute('role','status');
+  const previewBox=el('div'),feedback=el('p','','transfer-feedback');feedback.setAttribute('role','status');feedback.tabIndex=-1;
   if(review.hasReceipt===true&&receiptVersion)box.append(preview,previewBox);
   else box.append(el('p','No se adjuntó comprobante. Puedes cotejar el abono sin imagen.'));
   const field=(label,type,placeholder)=>{
@@ -940,7 +940,9 @@ async function startOperators() {
   const note=field('Nota interna (opcional)','text','Máximo 160 caracteres');note.maxLength=160;
   const approve=button('Confirmar transferencia',()=>submit('approve'));
   const notReflected=button('No se ha reflejado',()=>submit('not_reflected'));notReflected.className='outline';
-  const buttons=el('div','','transfer-actions');buttons.append(approve,notReflected);box.append(buttons,feedback);
+  const reloadReview=button('Actualizar comprobante',()=>refresh());
+  reloadReview.className='outline';reloadReview.hidden=true;
+  const buttons=el('div','','transfer-actions');buttons.append(approve,notReflected);box.append(buttons,feedback,reloadReview);
   const contentKey=order.folio+'|'+(receiptVersion??'no-receipt');
   const retry=transferIntents.get(contentKey);
   if(retry){amount.value=retry.body.creditedAmountCents===undefined?'':(retry.body.creditedAmountCents/100).toFixed(2);reference.value=retry.body.creditedReference??'';note.value=retry.body.note??'';feedback.textContent='La respuesta no fue concluyente. Reintenta la misma decisión.';}
@@ -977,8 +979,22 @@ async function startOperators() {
     if(epoch!==version)return;
     if(error.status>=400&&error.status<500)transferIntents.delete(contentKey);
     if(error.status===401)handle(error,crmMessage,epoch);
-    else if(error.status===409){feedback.textContent='La revisión cambió. Actualiza el pedido.';}
-    else feedback.textContent=error.status>=400&&error.status<500?'No se pudo guardar la revisión. Revisa los datos.':'Sin confirmación del servidor. Reintenta la misma decisión.';
+    else{
+     const reviewErrors={
+      transfer_credit_used:'Esta referencia ya se usó en otro pedido. Este pedido sigue pendiente. Coteja el movimiento correcto antes de aprobarlo.',
+      TRANSFER_AMOUNT_MISMATCH:'El importe acreditado no coincide con el total. Este pedido sigue pendiente.',
+      INVALID_CREDITED_REFERENCE:'Escribe una referencia bancaria válida.',
+      STALE_TRANSFER_RECEIPT:'Llegó otro comprobante. Actualízalo y vuelve a cotejar antes de confirmar.',
+      TRANSFER_NOT_REVIEWABLE:'La transferencia ya se revisó. Actualiza para ver el resultado.',
+      transfer_not_pending:'Este pedido ya no está pendiente de transferencia. Actualiza para ver el resultado.',
+      inventory_unavailable:'No hay insumos suficientes para liberar el pedido. La aprobación no se guardó.',
+      transfer_qa_disabled:'La revisión de transferencias no está habilitada. El pedido sigue pendiente.',
+      transfer_print_not_queued:'La comanda no entró en la cola. El pedido sigue pendiente.',
+     };
+     reloadReview.hidden=!['STALE_TRANSFER_RECEIPT','TRANSFER_NOT_REVIEWABLE','transfer_not_pending'].includes(error.code);
+     feedback.textContent=reviewErrors[error.code]??(error.status>=400&&error.status<500?'No se guardó la revisión. El pedido no se actualizó.':'Sin confirmación del servidor. Reintenta la misma decisión.');
+     feedback.focus();
+    }
    }finally{
     if(transferLocks.get(contentKey)===intent)transferLocks.delete(contentKey);
     if(epoch===version){setBusy(false);if(!ol.contains?.(box)&&selected===order.folio)renderDetail();}
