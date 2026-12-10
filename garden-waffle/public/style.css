@@ -283,3 +283,5 @@ body[data-page="pos"] .site-footer{padding-top:1.25rem;padding-bottom:1.25rem}
 .print-monitor-help code{display:inline-block;overflow-wrap:anywhere;font-size:.82rem}
 
 .print-monitor .print-check-note{flex-basis:100%;margin:0;font-weight:650}
+
+.print-monitor-help a{text-decoration:underline;text-underline-offset:.18em}
