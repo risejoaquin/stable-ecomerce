@@ -1,9 +1,9 @@
 const $=id=>document.getElementById(id);
 const money=v=>new Intl.NumberFormat('es-MX',{style:'currency',currency:'MXN'}).format(v/100);
 const el=(tag,text,cls)=>{const e=document.createElement(tag);if(text)e.textContent=text;if(cls)e.className=cls;return e};
-async function api(path,{body}={}){
+async function api(path,{body,signal}={}){
  const headers=body?{'Content-Type':'application/json'}:{};
- const res=await fetch(path,{credentials:'same-origin',method:body?'POST':'GET',headers,...(body?{body:JSON.stringify(body)}:{})}).catch(cause=>{throw Object.assign(new Error('No se pudo conectar.'),{cause,network:true});});
+ const res=await fetch(path,{credentials:'same-origin',method:body?'POST':'GET',headers,...(signal?{signal}:{}),...(body?{body:JSON.stringify(body)}:{})}).catch(cause=>{throw Object.assign(new Error('No se pudo conectar.'),{cause,network:true});});
  const data=await res.json();
  if(!res.ok)throw Object.assign(new Error(data.error??'No se completó la solicitud.'),{status:res.status,code:data.code,folio:data.folio});
  return data;
@@ -494,7 +494,7 @@ async function startOperators() {
  const actions={preparing:'Marcar en preparación',ready_pickup:'Marcar listo para recoger',out_for_delivery:'Marcar en reparto',completed:'Completar entrega'};
  const stockLabels={untracked:'Sin receta',deducted:'Descontado',hold:'Retenido por stock'};
  const printerConnection=$('printer-connection'),receiptQueue=$('receipt-queue-status');
- const printMonitorHelp=$('print-monitor-help'),printMonitorCheck=$('print-monitor-check');
+ const printMonitorHelp=$('print-monitor-help'),printMonitorCheck=$('print-monitor-check'),printMonitorCheckNote=$('print-monitor-check-note');
  const printMonitor=$('print-monitor'),printMonitorTitle=$('print-monitor-title'),printMonitorDetail=$('print-monitor-detail'),printMonitorOrders=$('print-monitor-orders');
  let receiptOrder=null,printPoll=null,connectionLoaded=false,printReading=false,printRerun=false;
  let kitchenTick=null,currentView='pos',inventory=null,inventoryBusy=false,inventoryTicket=0,recipeDraft=new Map(),recipeProduct='',movementIntent=null;
@@ -832,7 +832,7 @@ async function startOperators() {
   login.hidden=next;panel.hidden=!next;authMessage.textContent=message;authMessage.hidden=!message;
   if(!next){
    resetRegister();resetTransferMonitor();
-   stopPrintPolling();printRerun=false;if(printMonitor)printMonitor.hidden=true;receiptOrder=null;connectionLoaded=false;printerConnection.textContent='Consultando la impresión automática…';receiptQueue.hidden=true;
+   stopPrintPolling();printRerun=false;if(printMonitorCheckNote){printMonitorCheckNote.textContent='';printMonitorCheckNote.hidden=true;}if(printMonitor)printMonitor.hidden=true;receiptOrder=null;connectionLoaded=false;printerConnection.textContent='Consultando la impresión automática…';receiptQueue.hidden=true;
    closeMenuEditor({restore:false});menuList.replaceChildren();menuRows.clear();menuMessage.textContent='';
    shopState=null;shopChannels='web';shopToggle.hidden=true;shopStatus.removeAttribute('data-state');shopStatus.textContent='Consultando canales de pedidos…';$('kitchen-sync').textContent='Sin actualización confirmada.';if(cashToday){cashToday.hidden=true;cashToday.textContent='';}
    $('stock-alert').hidden=true;$('stock-alert').textContent='';lowStockRevision++;
@@ -922,24 +922,35 @@ async function startOperators() {
   for(const id of ['crm-search','crm-source','crm-pay','crm-stage'])$(id).value='';
   switchView('crm');renderOrders();void refresh();
  });
- printMonitorCheck?.addEventListener('click',()=>{stopPrintPolling();void checkPrinter();});
+ function showManualPrintCheck(state){
+  if(!printMonitorCheckNote)return;
+  const result={connected:'Conector activo.',offline:'Sigue sin conexión. Inicia el conector en Windows.',
+   queue_unavailable:'El conector responde, pero la cola de Windows no está lista.',
+   disabled:'La impresión automática está desactivada.',unknown:'No se pudo verificar la conexión.'};
+  const time=new Date().toLocaleTimeString('es-MX',{timeZone:'America/Hermosillo',hour:'2-digit',minute:'2-digit',second:'2-digit'});
+  printMonitorCheckNote.hidden=false;
+  printMonitorCheckNote.textContent='Revisión a las '+time+': '+result[state];
+ }
+ printMonitorCheck?.addEventListener('click',async()=>{stopPrintPolling();await checkPrinter(true);});
  function schedulePrintPolling(delay){
   if(active&&!document.hidden&&window.setTimeout&&printPoll===null){
    printPoll=window.setTimeout(()=>{printPoll=null;return checkPrinter();},delay);
   }
  }
- async function checkPrinter(){
+ async function checkPrinter(manual=false){
   if(!active||document.hidden)return;
   if(printReading){printRerun=true;return;}
   const epoch=version,folio=receiptOrder?.folio;
   printReading=true;
   if(printMonitorCheck)printMonitorCheck.disabled=true;
+  if(manual&&printMonitorCheckNote){printMonitorCheckNote.hidden=false;printMonitorCheckNote.textContent='Comprobando conexión…';}
   let delay=5000;
   try{
-   const data=await api('/api/operators/printing?monitor=1'+(folio?'&folio='+encodeURIComponent(folio):''));
+   const data=await api('/api/operators/printing?monitor=1'+(folio?'&folio='+encodeURIComponent(folio):''),{signal:globalThis.AbortSignal?.timeout?.(8000)});
    if(epoch!==version)return;
    const state=['disabled','offline','queue_unavailable','connected'].includes(data.connection)?data.connection:'unknown';
    showPrintConnection(state);paintPrintMonitor(state,data);
+   if(manual)showManualPrintCheck(state);
    if(receiptOrder&&folio===receiptOrder.folio&&Object.hasOwn(data,'state')){receiptOrder.printStatus=data.state;showReceiptQueue(data.state);}
    if(state==='disabled')delay=20000;
   }catch(error){
@@ -947,6 +958,7 @@ async function startOperators() {
    if(error.status===401){handle(error,$('print-status'),epoch);return;}
    delay=12000;
    showPrintConnection('unknown');paintPrintMonitor('unknown');
+   if(manual)showManualPrintCheck('unknown');
   }finally{
    printReading=false;
    if(printMonitorCheck)printMonitorCheck.disabled=false;
