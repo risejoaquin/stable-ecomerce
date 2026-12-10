@@ -17,7 +17,8 @@ const menuPhotos={
  pollo_bbq:['pollo-bbq','Waffle con pollo y salsa BBQ'],
  jamon_queso:['jamon-y-queso','Waffle con jamón y queso'],
  platano_chocolate:['platano-chocolate','Waffle con plátano y chocolate'],
- azucar_canela:['azucar-canela','Waffle con azúcar y canela']
+ azucar_canela:['azucar-canela','Waffle con azúcar y canela'],
+ chocolate_recoger:['chocolate-recoger','Porción de chocolate en un recipiente pequeño']
 };
 // Expose only bundled files. Cards without a photo use a local illustration.
 const availablePhotos=new Map(Object.entries(menuPhotos).flatMap(([id,[file,alt]])=>{

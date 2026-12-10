@@ -165,7 +165,7 @@ function paintCatalog(){
   if(p.hidden)continue;
   const c=el('article','','card'),add=button('Agregar al carrito',()=>adjust(p.id,1)),stock=availabilityText(p);
   catalogAdd.set(p.id,add);add.disabled=productLimit(p)===0||checkoutBusy||checkoutHeld;
-  c.append(p.kind==='topping'?el('p','EXTRA','meta'):productArt(p),el('p',p.tag,'meta'),el('h3',productTitle(p)),el('p',p.description),el('strong',p.displayPrice??money(p.cents)));
+  c.append(p.kind==='topping'&&!p.photo?el('p','EXTRA','meta'):productArt(p),el('p',p.tag,'meta'),el('h3',productTitle(p)),el('p',p.description),el('strong',p.displayPrice??money(p.cents)));
   if(stock)c.append(el('p',stock,'stock-state catalog-stock'));
   c.append(el('br'),add);$('products').append(c);
   const op=el('option',productTitle(p)+' · '+(p.displayPrice??money(p.cents))+(stock?' · '+stock:''));op.value=p.id;op.disabled=productLimit(p)===0;picker.append(op);

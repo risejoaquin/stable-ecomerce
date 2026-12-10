@@ -90,6 +90,11 @@ test('chocolate de $12: se vende solo para recoger, sin habilitar otros extras s
  const host='http://127.0.0.1:'+server.address().port;
  const menu=(await (await fetch(host+'/api/catalog')).json()).catalog;
  const chocolate=menu.find(p=>p.id===id);assert.equal(chocolate.kind,'topping');assert.equal(chocolate.pickupOnly,true);assert.equal(chocolate.cents,1200);
+ assert.equal(chocolate.photo?.url,'/brand/chocolate-recoger.webp');
+ assert.match(chocolate.photo.alt,/chocolate/i);
+ const image=await fetch(host+chocolate.photo.url);
+ assert.equal(image.status,200);assert.equal(image.headers.get('content-type'),'image/webp');
+ assert.equal(Buffer.from(await image.arrayBuffer()).subarray(8,12).toString(),'WEBP');
  assert.throws(()=>quote([{id:'nutella',quantity:1}],'pickup',{products:[{id:'nutella',kind:'topping',cents:1000}]}),/Agrega al menos un waffle/);
  assert.equal(quote([{id:'chocolate',quantity:1}],'pickup',{includeLegacy:true}).total,10500);
  const post=b=>fetch(host+'/api/checkout',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});
