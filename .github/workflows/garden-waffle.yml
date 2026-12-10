@@ -2,9 +2,9 @@ name: Garden Waffle CI
 
 on:
   push:
-    branches: [feat/garden-waffle]
+    branches: [feat/garden-waffle, main]
   pull_request:
-    branches: [feat/garden-waffle]
+    branches: [feat/garden-waffle, main]
     paths:
       - 'garden-waffle/**'
       - '.github/workflows/garden-waffle.yml'
