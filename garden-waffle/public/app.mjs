@@ -782,7 +782,7 @@ async function startOperators() {
   const pending=snapshot.filter(o=>isTransfer(o)&&o.payment==='unpaid'&&['needsReceipt','pendingReview'].includes(o.transferReview?.status));
   const next=new Map(pending.map(o=>[o.folio,o.transferReview.receiptVersion??'']));
   const arrived=transferSnapshot&&pending.some(o=>!transferSnapshot.has(o.folio)||
-   (o.transferReview.notReflectedAt&&next.get(o.folio)&&next.get(o.folio)!==transferSnapshot.get(o.folio)));
+   Boolean(next.get(o.folio)&&next.get(o.folio)!==transferSnapshot.get(o.folio)));
   const n=pending.length,message=n===1?'1 transferencia por comprobar':n>1?n+' transferencias por comprobar':'Sin transferencias por comprobar';
   transferSnapshot=next;pendingTransfers=pending;
   if(transferStatus.textContent!==message)transferStatus.textContent=message;
@@ -917,7 +917,7 @@ async function startOperators() {
   if(printMonitorTitle.textContent!==heading)printMonitorTitle.textContent=heading;
   if(printMonitorDetail.textContent!==details)printMonitorDetail.textContent=details;
   printMonitorOrders.hidden=state==='connected'&&!pending&&!review;
-  if(printMonitorReconnect)printMonitorReconnect.hidden=state!=='offline';
+  if(printMonitorReconnect)printMonitorReconnect.hidden=state==='disabled';
   if(printMonitorHelp){printMonitorHelp.hidden=!['offline','queue_unavailable','unknown'].includes(state);if(printMonitorHelp.hidden)printMonitorHelp.open=false;}
  }
  printMonitorOrders?.addEventListener('click',()=>{
@@ -926,7 +926,7 @@ async function startOperators() {
  });
  function showManualPrintCheck(state){
   if(!printMonitorCheckNote)return;
-  const result={connected:'Conector activo.',offline:'Sigue sin conexión. Inicia el conector en Windows.',
+  const result={connected:'Conector activo.',offline:'Sigue sin conexión. Usa «Reconectar en Windows» para iniciar el conector.',
    queue_unavailable:'El conector responde, pero la cola de Windows no está lista.',
    disabled:'La impresión automática está desactivada.',unknown:'No se pudo verificar la conexión.'};
   const time=new Date().toLocaleTimeString('es-MX',{timeZone:'America/Hermosillo',hour:'2-digit',minute:'2-digit',second:'2-digit'});
