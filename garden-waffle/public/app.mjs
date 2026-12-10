@@ -13,6 +13,23 @@ const isStore=document.body.dataset.page==='store',cartStorage='gw-cart-v1';
 let checkoutFolio=null,checkoutIntent=null,checkoutBusy=false,checkoutHeld=false;
 let products=[],stripe=false,stripeMode='test',privateStripeTrial=false,webCash=false,deliveryFee=4000,ordersOpen=true,pickupAddress='',cartNeedsRefresh=false;
 let trackingFolio=null,trackingEpoch=0;
+const promoStorage='gw-promo-attempt-v1';
+let publicPromo=null,promoInFlight=false,promoIntent=null;
+if(isStore)try{const key=sessionStorage.getItem(promoStorage);if(/^[a-f0-9-]{36}$/.test(key??''))promoIntent=key;}catch{}
+function clearPromoIntent(){promoIntent=null;try{sessionStorage.removeItem(promoStorage);}catch{}}
+function showPromo(promo){
+ const card=$('promocion');if(!isStore||!card)return;
+ publicPromo=promo;
+ card.hidden=!promo;
+ if(!promo)return;
+ $('promo-price').textContent=money(promo.cents)+' MXN en total';
+ const eligible=promo.state==='available'||promo.state==='reserved'&&promoIntent;
+ $('promo-form').hidden=!eligible;
+ $('promo-checkout').disabled=promoInFlight||!eligible;
+ const message=$('promo-message');
+ message.textContent=promo.state==='paused'?'Por ahora no se aceptan nuevos pedidos.':promo.state==='reserved'?(promoIntent?'Si saliste del pago, escribe el mismo nombre para continuar.':'Hay un pago pendiente. Si vence, la promoción estará disponible otra vez.'):'';
+ message.hidden=!message.textContent;
+}
 const validFolio=value=>typeof value==='string'&&/^[a-f0-9-]{36}$/i.test(value);
 const fulfillmentLabels={awaiting_payment:'En espera de pago',received:'Recibido',preparing:'En preparación',ready_pickup:'Listo para recoger',out_for_delivery:'En reparto',completed:'Completado'};
 const stages={pickup:['received','preparing','ready_pickup','completed'],delivery:['received','preparing','out_for_delivery','completed']};
@@ -383,7 +400,7 @@ async function loadCatalog(){
  if(isStore){menuRetry.hidden=true;menuStatus.hidden=false;menuStatus.textContent='Cargando menú…';}
  try{
  const data=await api('/api/catalog');products=data.catalog;stripe=data.stripe;stripeMode=data.stripeMode==='live'?'live':'test';privateStripeTrial=data.privateStripeTrial===true;webCash=data.webCash===true;deliveryFee=data.deliveryFee??4000;ordersOpen=data.ordersOpen!==false;
- if(isStore)setPickupAddress(data.pickupAddress,data.pickupMapEmbed);
+ if(isStore){setPickupAddress(data.pickupAddress,data.pickupMapEmbed);showPromo(data.publicPromo);}
  paintCatalog();
  loadCart();catalogReady=true;
  if(isStore){menuStatus.hidden=true;menuStatus.textContent='';}
@@ -393,13 +410,36 @@ async function loadCatalog(){
  if(!stripe&&!webCash)msg.textContent=privateStripeTrial?'Para continuar, inicia la sesión privada autorizada en Caja.':'El pago en línea no está disponible. Puedes consultar el menú y tu carrito.';
  const q=new URLSearchParams(location.search);
  if(isStore&&q.has('pedido'))void checkReturnedPayment(q.get('pedido'));
+ else if(isStore&&q.has('promo_cancelada')&&publicPromo){location.hash='promocion';}
  else if(isStore&&q.has('cancelado')){msg.textContent='Saliste del pago. Tu carrito se conserva.';location.hash='carrito';}
  }catch(e){
   if(isStore){menuStatus.textContent='No se pudo cargar el menú. Puedes reintentar sin perder tu carrito.';menuRetry.hidden=false;}
   else msg.textContent=e.message;
  }finally{catalogLoading=false;render();}
 }
-if(isStore)menuRetry.addEventListener('click',loadCatalog);
+if(isStore){
+ menuRetry.addEventListener('click',loadCatalog);
+ $('promo-form')?.addEventListener('submit',async e=>{
+  e.preventDefault();
+  if(promoInFlight||!publicPromo||!['available','reserved'].includes(publicPromo.state))return;
+  const name=$('promo-name').value.trim(),button=$('promo-checkout'),message=$('promo-message');
+  if(!name)return;
+  promoIntent??=crypto.randomUUID();
+  try{sessionStorage.setItem(promoStorage,promoIntent);}catch{}
+  promoInFlight=true;button.disabled=true;message.hidden=false;message.textContent='Abriendo el pago de la promoción…';
+  try{
+   const data=await api('/api/checkout/promo',{body:{name,requestId:promoIntent,code:publicPromo.code,expectedCents:publicPromo.cents,expectedStripeMode:'live'}});
+   location.assign(data.url);
+  }catch(error){
+   if(['checkout_expired','checkout_failed','checkout_paid','promo_reserved','promo_used','promo_unavailable','promo_price_changed'].includes(error.code)){
+    clearPromoIntent();
+    try{const menu=await api('/api/catalog');showPromo(menu.publicPromo);}catch{}
+   }
+   message.hidden=false;message.textContent=error.message;
+  }finally{promoInFlight=false;button.disabled=!publicPromo||!['available','reserved'].includes(publicPromo.state);}
+ });
+}
+
 await loadCatalog();
 $('tracking-refresh').addEventListener('click',refreshTracking);
 $('order').addEventListener('input',()=>{if(catalogReady)saveCart();render();});
