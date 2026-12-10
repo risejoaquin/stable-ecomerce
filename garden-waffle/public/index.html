@@ -3,7 +3,15 @@
 <header><nav><a href="#menu">Menú</a></nav><a class="logo" href="/">Garden Waffles<small>EL SABOR CASERO</small></a><a id="cart-link" href="#carrito">Carrito <span id="count">0</span><span id="cart-link-total" hidden></span></a></header>
 <main>
 <section class="hero storefront"><div class="hero-copy"><div class="eyebrow">HECHOS PARA EL ANTOJO</div><h1>Un waffle,<br>tu antojo,<br><em>tu momento.</em></h1><p>Conoce nuestro menú de waffles dulces y salados y elige tu favorito.</p><a class="btn" href="#menu">Ver el menú</a></div><div class="hero-brand"><img class="hero-brand-mark" src="/brand/garden-waffles.png" width="371" height="378" alt="Garden Waffles · El sabor casero" fetchpriority="high"></div></section>
-<section id="menu" class="section storefront"><div class="eyebrow">ELIGE TU FAVORITO</div><h2>Todos los waffles</h2><p class="menu-photo-note">Fotos ilustrativas. La presentación real puede variar.</p><p id="menu-status" class="message" role="status" hidden></p><button type="button" id="menu-retry" class="btn outline" hidden>Reintentar menú</button><div id="products" class="cards"></div></section>
+<section id="menu" class="section storefront"><div class="eyebrow">ELIGE TU FAVORITO</div><h2>Todos los waffles</h2><p class="menu-photo-note">Fotos ilustrativas. La presentación real puede variar.</p><p id="menu-status" class="message" role="status" hidden></p><button type="button" id="menu-retry" class="btn outline" hidden>Reintentar menú</button><article id="promocion" class="card public-promo" aria-labelledby="promo-title" hidden>
+ <div><p class="eyebrow">PROMOCIÓN · 1 DISPONIBLE EN TOTAL</p>
+ <h3 id="promo-title">Waffle de plátano con chocolate</h3>
+ <p>Con topping de chocolate incluido. Solo para recoger.</p>
+ <strong id="promo-price"></strong></div>
+ <form id="promo-form"><label>Tu nombre<input id="promo-name" required maxlength="80" autocomplete="given-name"></label>
+ <button class="btn" id="promo-checkout" type="submit">Pagar promoción con Stripe</button></form>
+ <p id="promo-message" class="message" role="status" hidden></p>
+</article><div id="products" class="cards"></div></section>
 <section id="recoger" class="section storefront" aria-labelledby="pickup-title">
 <div class="pickup-card"><div class="eyebrow">PUNTO DE RECOGIDA</div><h2 id="pickup-title">Recoge en Empalme</h2>
 <p class="pickup-note">Consulta la ubicación y abre Google Maps para ver cómo llegar.</p>

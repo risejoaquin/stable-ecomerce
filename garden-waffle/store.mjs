@@ -118,6 +118,9 @@ export function openStore(path,{pickupChocolateCents=0,curatedRecipes=false}={})
   order_id TEXT PRIMARY KEY REFERENCES gw_orders(request_id),
   status TEXT NOT NULL CHECK (status IN ('processing','failed','expired'))
  );
+ CREATE TABLE IF NOT EXISTS gw_public_promos (
+  code TEXT PRIMARY KEY, order_id TEXT NOT NULL UNIQUE REFERENCES gw_orders(request_id)
+ );
  CREATE TABLE IF NOT EXISTS gw_stripe_payments (
   order_id TEXT PRIMARY KEY REFERENCES gw_orders(request_id), intent TEXT UNIQUE NOT NULL
  );
@@ -332,6 +335,12 @@ export function openStore(path,{pickupChocolateCents=0,curatedRecipes=false}={})
   setOrdersOpen(open){db.prepare("INSERT INTO gw_pilot_settings(name,val) VALUES('web_open',?) ON CONFLICT(name) DO UPDATE SET val=excluded.val").run(open?1:0);},
   cashSalesRange(start,end){return db.prepare("SELECT count(*) AS sales,coalesce(sum(total_minor),0) AS totalCents FROM gw_orders WHERE source='pos' AND payment='cash' AND created>=? AND created<?").get(start,end);},
 
+  promoOrder(code){
+   const row=db.prepare('SELECT order_id FROM gw_public_promos WHERE code=?').get(code);
+   return row?map(get.get(row.order_id)):null;
+  },
+  reservePromo(code,id){return db.prepare('INSERT OR IGNORE INTO gw_public_promos VALUES(?,?)').run(code,id).changes===1;},
+  releasePromo(code,id){db.prepare('DELETE FROM gw_public_promos WHERE code=? AND order_id=?').run(code,id);},
   checkout(id,session){db.prepare('UPDATE gw_orders SET stripe_session=? WHERE request_id=? AND (stripe_session IS NULL OR stripe_session=?)').run(session,id,session);return map(get.get(id));},
   pay(id,session,amount){return db.prepare("UPDATE gw_orders SET payment='paid' WHERE request_id=? AND source='web' AND stripe_session=? AND total_minor=? AND payment='unpaid'").run(id,session,amount).changes;},
   fulfillmentStage(id,stage,when){db.prepare(`INSERT INTO gw_fulfillment VALUES (?,?,?)

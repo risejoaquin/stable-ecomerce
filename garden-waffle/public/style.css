@@ -234,3 +234,8 @@ body[data-page="pos"] .operator{font-variant-numeric:tabular-nums}
 .cart-edit{display:block;padding:.4rem 0;min-height:36px;font-size:.84rem;text-align:left}
 .visually-hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 @media(max-width:360px){.topping-head,.topping-footer{gap:.5rem}.topping-footer .btn{padding:.65rem}.topping-fieldset{padding:.45rem}}
+
+.public-promo{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);align-items:center;gap:.65rem 1.6rem;margin:1rem 0 1.45rem;padding:clamp(1rem,3vw,1.5rem);background:#fff4e5;border-color:#b9895c;scroll-margin-top:6rem}
+.public-promo .eyebrow{margin:0}.public-promo p{margin:.3rem 0}.public-promo form{padding:.25rem 0;background:transparent}
+.public-promo strong{font-size:1.2rem}.public-promo .message{grid-column:1/-1}
+@media(max-width:620px){.public-promo{grid-template-columns:1fr}}

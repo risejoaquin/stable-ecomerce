@@ -46,6 +46,8 @@ function canonicalTrialOrigin(value){
 const checkoutStatus=o=>o.payment==='cash'?(o.cash_received?'cash_received':'cash_due'):o.payment==='paid'?'paid':o.checkout_state||'open';
 const remoteCash=o=>['web','whatsapp','instagram'].includes(o.source)&&o.payment==='cash';
 const publicOrder=o=>({folio:o.folio,payment:o.payment,total:o.total_minor,source:o.source,...(stripeOrder(o)?{stripeMode:o.stripe_mode??'test',...(isPrivateOrder(o)?{privateStripeTrial:true}:{})}:{}),created:o.created,fulfillment:o.fulfillment,fulfillmentStatus:isPrivateOrder(o)?'awaiting_payment':operationalStatus(o),...(o.source==='web'||remoteCash(o)?{checkoutStatus:checkoutStatus(o)}:{})});
+const PLATANO_PROMO='platano-chocolate-una-compra',PROMO_PRODUCT='platano_chocolate',PROMO_TOPPING='chocolate_recoger';
+const promoExpiry=o=>Math.floor(Date.parse(o.created)/1000)+35*60;
 const CHECKOUT_RETRY_WINDOW_MS=23*3600*1000;
 async function jsonBody(req,max=32*1024){
  const chunks=[];let len=0;
@@ -68,7 +70,7 @@ function googlePickupEmbed(value){
   return u.origin==='https://www.google.com'&&u.pathname==='/maps/embed'&&!u.username&&!u.password&&!u.hash&&u.searchParams.has('pb')&&[...u.searchParams.keys()].every(k=>k==='pb')?u.href:'';
  }catch{return '';}
 }
-export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site='',pickupAddress='',pickupMapEmbed='',fetcher=fetch,zernio={},zernioWhatsApp={},instagramOrderQA=false,instagramPrintQA=false,cashNow=Date.now,printToken='',printNow=Date.now,webCash=false,instagramTransferQA=false,transferNow=Date.now,privateStripeTrial=false,trialOrigin='',trialMaxCents=0,liveStripeKey='',liveWebhookSecret='',liveStripe=false,liveAccountId=''}){
+export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site='',pickupAddress='',pickupMapEmbed='',fetcher=fetch,zernio={},zernioWhatsApp={},instagramOrderQA=false,instagramPrintQA=false,cashNow=Date.now,printToken='',printNow=Date.now,webCash=false,instagramTransferQA=false,transferNow=Date.now,privateStripeTrial=false,trialOrigin='',trialMaxCents=0,liveStripeKey='',liveWebhookSecret='',liveStripe=false,liveAccountId='',platanoPromoCents=0}){
   const publicLive=liveStripe===true&&!privateStripeTrial,liveMode=publicLive||privateStripeTrial;
  const stripeMode=liveMode?'live':'test';
  if(liveMode){stripeKey=liveStripeKey;webhookSecret=liveWebhookSecret;}
@@ -100,6 +102,24 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
   const pending=accountVerification;
   try{await pending;}catch{throw err(503,'El pago en línea no está disponible.');}
   finally{if(accountVerification===pending)accountVerification=null;}
+ }
+ const promoEnabled=publicLive&&canStripe&&Number.isSafeInteger(platanoPromoCents)&&platanoPromoCents>=1200&&platanoPromoCents<=100000;
+ function promoItems(menu){
+  const p=menu.find(x=>x.id===PROMO_PRODUCT);
+  if(!p||p.hidden||p.paused||p.available===0)return null;
+  try{
+   const q=quote([{id:PROMO_PRODUCT,quantity:1,toppings:[PROMO_TOPPING]}],'pickup',{products:menu});
+   return db.inventory.canCapture(q.lines)?q:null;
+  }catch{return null;}
+ }
+ function publicPromo(menu,stripeAllowed){
+  if(!promoEnabled||!stripeAllowed)return {};
+  const prior=db.promoOrder(PLATANO_PROMO);
+  if(prior?.payment==='paid')return {};
+  const q=promoItems(menu);
+  if(!q&&!prior)return {};
+  return {publicPromo:{code:PLATANO_PROMO,cents:prior?.total_minor??platanoPromoCents,
+   state:prior?'reserved':db.ordersOpen()?'available':'paused'}};
  }
  const orderModeMatches=o=>!stripeOrder(o)||(o.stripe_mode??'test')===stripeMode&&isPrivateOrder(o)===privateStripeTrial;
  const operationalHold=o=>privateStripeTrial||isPrivateOrder(o)||!orderModeMatches(o);
@@ -173,10 +193,18 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
  }
  function recordCheckout(o,s,state){
   if(state==='paid'){
-   db.zTransaction(()=>{const paidNow=db.pay(o.request_id,s.id,s.amount_total);
+   db.zTransaction(()=>{
+     if(o.details.promotion===PLATANO_PROMO&&db.promoOrder(PLATANO_PROMO)?.request_id!==o.request_id)return;
+     const paidNow=db.pay(o.request_id,s.id,s.amount_total);
      refunds.notePaid(o,s.payment_intent);
      if(paidNow&&!isPrivateOrder(o)){db.inventory.settle(db.get(o.request_id));printIfReady(o.request_id);}});
-  }else if(o.payment!=='paid')db.checkoutStage(o.request_id,state);
+  }else if(o.payment!=='paid')db.zTransaction(()=>{
+   const current=db.get(o.request_id);
+   if(current.payment==='paid')return;
+   db.checkoutStage(o.request_id,state);
+   if(current.details.promotion===PLATANO_PROMO&&['expired','failed'].includes(checkoutStatus(db.get(o.request_id))))
+    db.releasePromo(PLATANO_PROMO,o.request_id);
+  });
  }
  async function stripeCheckoutRequest(path,init={}){
   let body;
@@ -211,12 +239,35 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
   // Stripe may discard an idempotency key after 24 hours. An old unknown attempt must not recreate a session.
   if(Date.now()-Date.parse(o.created)>=CHECKOUT_RETRY_WINDOW_MS)throw err(409,'El intento anterior requiere revisión. No se abrirá otro pago automáticamente.',{code:'checkout_retry_window_closed',folio:o.folio});
   const data=new URLSearchParams({mode:'payment',success_url:site+'/?pedido='+o.folio,cancel_url:site+'/?cancelado=1','metadata[request_id]':o.request_id});
+  if(o.details.promotion===PLATANO_PROMO){
+   data.set('expires_at',String(promoExpiry(o)));
+   data.set('cancel_url',site+'/?promo_cancelada=1#promocion');
+   data.set('adaptive_pricing[enabled]','false');
+  }
   // Private trial is card-only; no other payment methods are opened by this opt-in.
   if(liveMode){data.set('payment_method_types[0]','card');data.set('metadata[gw_stripe_mode]','live');}
   const items=[...o.details.lines,...(o.details.delivery?[{name:'Entrega a domicilio',unit:o.details.delivery,quantity:1}]:[])];
   items.forEach((v,i)=>{const k='line_items['+i+']';data.set(k+'[price_data][currency]','mxn');data.set(k+'[price_data][product_data][name]',v.toppings?.length?(v.name+' + '+v.toppings.map(t=>t.name).join(' + ')).slice(0,250):v.name);data.set(k+'[price_data][unit_amount]',v.unit);data.set(k+'[quantity]',v.quantity);});
   const s=await stripeCheckoutRequest('',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded','Idempotency-Key':o.request_id},body:data});
   return checkoutUrl(o,s);
+ }
+ let promoReconcile=null,promoCheckedAt=0;
+ async function refreshPromoReservation(){
+  const o=db.promoOrder(PLATANO_PROMO);
+  if(!o||o.payment==='paid'||!o.stripe_session||!stripeSessionId(o.stripe_session,stripeMode)||
+     Date.now()<promoExpiry(o)*1000)return;
+  if(!promoReconcile&&Date.now()-promoCheckedAt<10000)return;
+  if(!promoReconcile){promoCheckedAt=Date.now();promoReconcile=(async()=>{
+   try{
+    const session=await stripeCheckoutRequest('/'+encodeURIComponent(o.stripe_session));
+    if(session.livemode===true&&session.id===o.stripe_session&&sessionMatches(o,session)){
+     if(session.payment_status==='paid')recordCheckout(o,session,'paid');
+     else if(session.status==='expired'&&session.payment_status==='unpaid')recordCheckout(o,session,'expired');
+    }
+   }catch{} // Don't release a slot until the processor has confirmed it.
+   finally{promoReconcile=null;}
+  })();}
+  await promoReconcile;
  }
  const app=createServer({requestTimeout:18000,headersTimeout:8000},async(req,res)=>{
   res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('X-Frame-Options','DENY');res.setHeader('Permissions-Policy','camera=(), microphone=(), geolocation=(), payment=()');if(site.startsWith('https://'))res.setHeader('Strict-Transport-Security','max-age=31536000');res.setHeader('Referrer-Policy','no-referrer');
@@ -266,7 +317,9 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
    if(m==='GET'&&p==='/api/catalog'){
     let stripeAllowed=canStripe;
     if(privateStripeTrial)try{checkOps(req);}catch{stripeAllowed=false;}
-    return respond(200,{...(liveMode?{stripeMode:'live',...(privateStripeTrial?{privateStripeTrial:true}:{})}:{}),catalog:db.catalog().filter(p=>!p.hidden).map(storefrontProduct),stripe:stripeAllowed,...(webCash?{webCash:true}:{}),deliveryFee:DELIVERY_MINOR,ordersOpen:db.ordersOpen(),demo:!liveMode,pickupAddress:clean(pickupAddress,170),...(mapEmbed?{pickupMapEmbed:mapEmbed}:{})});
+    const menu=db.catalog();
+    if(promoEnabled)void refreshPromoReservation();
+    return respond(200,{...publicPromo(menu,stripeAllowed),...(liveMode?{stripeMode:'live',...(privateStripeTrial?{privateStripeTrial:true}:{})}:{}),catalog:menu.filter(p=>!p.hidden).map(storefrontProduct),stripe:stripeAllowed,...(webCash?{webCash:true}:{}),deliveryFee:DELIVERY_MINOR,ordersOpen:db.ordersOpen(),demo:!liveMode,pickupAddress:clean(pickupAddress,170),...(mapEmbed?{pickupMapEmbed:mapEmbed}:{})});
    }
    if(m==='GET'&&p==='/api/operators/menu'){checkOps(req);return respond(200,{catalog:db.catalog()});}
    const menuRoute=p.match(/^\/api\/operators\/menu\/([a-z0-9_-]{1,40})$/);
@@ -458,8 +511,10 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
      const o=db.get(s.metadata.request_id);
      if(o?.source==='web'&&sessionMatches(o,s)){
       // Retry an authentic matching event that arrives before we persist the session.
-      if(!o.stripe_session)throw err(503,'Reintentar evento.');
-      if(o.stripe_session===s.id){
+      if(!o.stripe_session&&o.details.promotion===PLATANO_PROMO&&db.promoOrder(PLATANO_PROMO)?.request_id===o.request_id)
+       db.checkout(o.request_id,s.id); // Recover an authenticated event if the promo create reply was lost.
+      if(!db.get(o.request_id).stripe_session)throw err(503,'Reintentar evento.');
+      if(db.get(o.request_id).stripe_session===s.id){
        if(s.payment_status==='paid'&&['checkout.session.completed','checkout.session.async_payment_succeeded'].includes(body.type))recordCheckout(o,s,'paid');
        else if(s.payment_status==='unpaid'){
         const state={'checkout.session.completed':'processing','checkout.session.async_payment_failed':'failed','checkout.session.expired':'expired'}[body.type];
@@ -471,7 +526,7 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
     if(['refund.created','refund.updated','refund.failed'].includes(body.type))refunds.fromEvent(s,body.created);
     return respond(200,{ok:true});
    }
-   if(m==='POST'&&['/api/checkout','/api/operators/sales'].includes(p)){
+   if(m==='POST'&&['/api/checkout','/api/operators/sales','/api/checkout/promo'].includes(p)){
     if(req.headers['sec-fetch-site']==='cross-site')throw err(403,'Solicitud de otro sitio rechazada.');
     if(!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type']??''))throw err(415,'Se espera JSON.');
     const now=Date.now(),ip=req.socket.remoteAddress;
@@ -481,6 +536,41 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
     const pos=p.endsWith('/sales');if(pos||privateStripeTrial)checkOps(req);
     if(pos&&privateStripeTrial)throw privateHold();
     const {body}=await jsonBody(req);
+    if(p==='/api/checkout/promo'){
+     if(!promoEnabled)throw err(404,'Promoción no disponible.');
+     const name=clean(body?.name,80);
+     if(!name||!validRequestId(body?.requestId)||body.code!==PLATANO_PROMO||body.expectedStripeMode!=='live'||
+        Object.keys(body).some(k=>!['name','requestId','code','expectedCents','expectedStripeMode'].includes(k)))
+      throw err(400,'La promoción solo admite un waffle con chocolate para recoger y pago con tarjeta.');
+     if(body.expectedCents!==platanoPromoCents)throw err(409,'El precio de la promoción cambió. Actualiza el menú.',{code:'promo_price_changed'});
+     await confirmLiveAccount();
+     if(db.promoOrder(PLATANO_PROMO)?.request_id!==body.requestId)await refreshPromoReservation();
+     const o=db.zTransaction(()=>{
+      const fingerprint=digest(JSON.stringify([PLATANO_PROMO,name])).toString('hex');
+      const previous=db.get(body.requestId);
+      if(previous){
+       if(previous.fingerprint!==fingerprint||previous.details.promotion!==PLATANO_PROMO)
+        throw err(409,'Este identificador ya pertenece a otro intento.');
+       checkCheckoutState(previous);
+       if(db.promoOrder(PLATANO_PROMO)?.request_id!==previous.request_id)
+        throw err(409,'La promoción ya no pertenece a este intento.',{code:'promo_unavailable'});
+       return previous;
+      }
+      const holder=db.promoOrder(PLATANO_PROMO);
+      if(holder)throw err(409,holder.payment==='paid'?'La promoción ya se usó.':'La promoción está reservada mientras se confirma otro pago.',{code:holder.payment==='paid'?'promo_used':'promo_reserved'});
+      if(!db.ordersOpen())throw err(409,'La cocina pausó los nuevos pedidos web.',{code:'store_closed'});
+      const q=promoItems(db.catalog());
+      if(!q)throw err(409,'Por ahora no hay existencias para la promoción.',{code:'promo_unavailable'});
+      const lines=q.lines.map(line=>({...line,unit:platanoPromoCents}));
+      const order=db.put({request_id:body.requestId,folio:randomUUID(),fingerprint,source:'web',payment:'unpaid',
+       created:new Date().toISOString(),fulfillment:'pickup',total_minor:platanoPromoCents,stripe_mode:'live',
+       details:{lines,subtotal:platanoPromoCents,delivery:0,total:platanoPromoCents,name,address:'',cash:null,change:null,promotion:PLATANO_PROMO}});
+      if(!db.reservePromo(PLATANO_PROMO,order.request_id))throw err(409,'La promoción acaba de reservarse.',{code:'promo_reserved'});
+      db.inventory.capture(order.request_id,lines);
+      return order;
+     });
+     return respond(200,{...publicOrder(o),url:await checkout(o)});
+    }
     if(!pos&&body?.paymentMethod!==undefined&&!['stripe','cash'].includes(body.paymentMethod))throw err(400,'Método de pago inválido.');
     const cashWeb=!pos&&body?.paymentMethod==='cash';
     if(!pos&&!cashWeb&&(liveMode&&body?.expectedStripeMode!=='live'||!liveMode&&body?.expectedStripeMode==='live'))
@@ -535,7 +625,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  const dbPath=process.env.GW_DB_PATH||'./data/garden.sqlite';
  if(privateStripeTrial&&!/^\/[^\r\n]+\/stripe-private\.sqlite$/.test(dbPath))throw new Error('La prueba privada requiere un volumen dedicado con stripe-private.sqlite.');
  const db=openStore(dbPath,{pickupChocolateCents:Number(process.env.GW_CHOCOLATE_PICKUP_CENTS),curatedRecipes:true});
- const app=makeServer({db,privateStripeTrial,liveStripe,liveAccountId:process.env.GW_STRIPE_LIVE_ACCOUNT_ID,trialOrigin:process.env.GW_STRIPE_PRIVATE_ORIGIN,trialMaxCents:Number(process.env.GW_STRIPE_PRIVATE_MAX_CENTS),liveStripeKey:process.env.GW_STRIPE_LIVE_KEY,liveWebhookSecret:process.env.GW_STRIPE_LIVE_WEBHOOK_SECRET,operatorKey:privateStripeTrial?process.env.GW_STRIPE_PRIVATE_OPERATOR_KEY:process.env.GW_OPERATOR_KEY,stripeKey:process.env.GW_STRIPE_TEST_KEY,webhookSecret:process.env.GW_STRIPE_WEBHOOK_SECRET,site:process.env.GW_PUBLIC_URL,pickupAddress:process.env.GW_PICKUP_ADDRESS,pickupMapEmbed:process.env.GW_PICKUP_MAP_EMBED_URL,printToken:process.env.GW_KITCHEN_PRINT_TOKEN,webCash:process.env.GW_WEB_CASH==='1',instagramOrderQA:process.env.GW_ZERNIO_IG_ORDER_QA==='1',instagramPrintQA:process.env.GW_ZERNIO_IG_PRINT_QA==='1',instagramTransferQA:process.env.GW_ZERNIO_IG_TRANSFER_QA==='1',zernio:{secret:process.env.GW_ZERNIO_WEBHOOK_SECRET,apiKey:process.env.GW_ZERNIO_API_KEY,accountId:process.env.GW_ZERNIO_ACCOUNT_ID,profileId:process.env.GW_ZERNIO_PROFILE_ID,allowedSender:process.env.GW_ZERNIO_TEST_SENDER_ID,allowedConversation:process.env.GW_ZERNIO_TEST_CONVERSATION_ID},zernioWhatsApp:{secret:process.env.GW_ZERNIO_WA_WEBHOOK_SECRET,apiKey:process.env.GW_ZERNIO_WA_API_KEY,accountId:process.env.GW_ZERNIO_WA_ACCOUNT_ID,profileId:process.env.GW_ZERNIO_WA_PROFILE_ID,allowedSender:process.env.GW_ZERNIO_WA_TEST_SENDER_ID}});
+ const app=makeServer({db,privateStripeTrial,liveStripe,platanoPromoCents:Number(process.env.GW_PLATANO_PROMO_CENTS),liveAccountId:process.env.GW_STRIPE_LIVE_ACCOUNT_ID,trialOrigin:process.env.GW_STRIPE_PRIVATE_ORIGIN,trialMaxCents:Number(process.env.GW_STRIPE_PRIVATE_MAX_CENTS),liveStripeKey:process.env.GW_STRIPE_LIVE_KEY,liveWebhookSecret:process.env.GW_STRIPE_LIVE_WEBHOOK_SECRET,operatorKey:privateStripeTrial?process.env.GW_STRIPE_PRIVATE_OPERATOR_KEY:process.env.GW_OPERATOR_KEY,stripeKey:process.env.GW_STRIPE_TEST_KEY,webhookSecret:process.env.GW_STRIPE_WEBHOOK_SECRET,site:process.env.GW_PUBLIC_URL,pickupAddress:process.env.GW_PICKUP_ADDRESS,pickupMapEmbed:process.env.GW_PICKUP_MAP_EMBED_URL,printToken:process.env.GW_KITCHEN_PRINT_TOKEN,webCash:process.env.GW_WEB_CASH==='1',instagramOrderQA:process.env.GW_ZERNIO_IG_ORDER_QA==='1',instagramPrintQA:process.env.GW_ZERNIO_IG_PRINT_QA==='1',instagramTransferQA:process.env.GW_ZERNIO_IG_TRANSFER_QA==='1',zernio:{secret:process.env.GW_ZERNIO_WEBHOOK_SECRET,apiKey:process.env.GW_ZERNIO_API_KEY,accountId:process.env.GW_ZERNIO_ACCOUNT_ID,profileId:process.env.GW_ZERNIO_PROFILE_ID,allowedSender:process.env.GW_ZERNIO_TEST_SENDER_ID,allowedConversation:process.env.GW_ZERNIO_TEST_CONVERSATION_ID},zernioWhatsApp:{secret:process.env.GW_ZERNIO_WA_WEBHOOK_SECRET,apiKey:process.env.GW_ZERNIO_WA_API_KEY,accountId:process.env.GW_ZERNIO_WA_ACCOUNT_ID,profileId:process.env.GW_ZERNIO_WA_PROFILE_ID,allowedSender:process.env.GW_ZERNIO_WA_TEST_SENDER_ID}});
  app.listen(Number(process.env.PORT||3000),'0.0.0.0',()=>console.log('Garden Waffle listo'));
  process.once('SIGTERM',()=>app.close(()=>{db.close();process.exit(0);}));
 }
