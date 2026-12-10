@@ -44,6 +44,13 @@ jobs:
           import collections, json, pathlib, re, sys
           rows=json.loads(pathlib.Path(sys.argv[1]).read_text())
           categories=collections.Counter((re.sub(r"[^a-zA-Z0-9_./-]","_",x.get("File",""))[:110],re.sub(r"[^a-zA-Z0-9_-]","_",x.get("RuleID",""))[:70]) for x in rows)
+          for row in rows:
+              commit=row.get("Commit","")
+              path=row.get("File","")
+              line=row.get("StartLine",0)
+              rule=row.get("RuleID","")
+              if re.fullmatch(r"[0-9a-f]{40,64}",commit) and re.fullmatch(r"[a-zA-Z0-9_./-]+",path) and isinstance(line,int) and re.fullmatch(r"[a-zA-Z0-9_-]+",rule):
+                  print(f"FINDING_REF {commit} {path} {line} {rule}")
           for (path, rule),num in sorted(categories.items()):
               print(f"CANDIDATE_METADATA {num} {rule} {path}")
           PY
