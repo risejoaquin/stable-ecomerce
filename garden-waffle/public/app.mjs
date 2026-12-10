@@ -494,6 +494,7 @@ async function startOperators() {
  const actions={preparing:'Marcar en preparación',ready_pickup:'Marcar listo para recoger',out_for_delivery:'Marcar en reparto',completed:'Completar entrega'};
  const stockLabels={untracked:'Sin receta',deducted:'Descontado',hold:'Retenido por stock'};
  const printerConnection=$('printer-connection'),receiptQueue=$('receipt-queue-status');
+ const printMonitorHelp=$('print-monitor-help'),printMonitorCheck=$('print-monitor-check');
  const printMonitor=$('print-monitor'),printMonitorTitle=$('print-monitor-title'),printMonitorDetail=$('print-monitor-detail'),printMonitorOrders=$('print-monitor-orders');
  let receiptOrder=null,printPoll=null,connectionLoaded=false,printReading=false,printRerun=false;
  let kitchenTick=null,currentView='pos',inventory=null,inventoryBusy=false,inventoryTicket=0,recipeDraft=new Map(),recipeProduct='',movementIntent=null;
@@ -507,7 +508,7 @@ async function startOperators() {
  }
  ol.addEventListener('cancel',e=>{e.preventDefault();dismissOrderDetail();});
  const shopToggle=$('shop-toggle'),shopStatus=$('shop-status'),cashToday=$('cash-today');
- let shopState=null,shopBusy=false,menuBusy=false;
+ let shopState=null,shopChannels='web',shopBusy=false,menuBusy=false;
  let registerState=null,registerBusy=false,registerReading=false,registerTicket=0,registerIntent=null;
  const registerMsg=$('cash-register-message'),registerRefresh=$('cash-register-refresh');
  const registerContent=$('cash-register-content'),registerActive=$('cash-active'),registerOpen=$('cash-open-form'),registerClose=$('cash-close-form');
@@ -702,27 +703,31 @@ async function startOperators() {
   finally{menuBusy=false;menuReload.disabled=false;}
  }
  menuReload.addEventListener('click',loadOperatorMenu);
- function showShop(state){
+ function showShop(state,channels){
   if(typeof state!=='boolean')return;
+  if(Array.isArray(channels)){
+   const parts=['web',...(channels.includes('instagram')?['Instagram']:[]),...(channels.includes('whatsapp')?['WhatsApp']:[])];
+   shopChannels=parts.length===1?parts[0]:parts.slice(0,-1).join(', ')+(parts.at(-1)==='Instagram'?' e ':' y ')+parts.at(-1);
+  }
   shopState=state;shopToggle.hidden=false;
-  shopToggle.textContent=state?'Pausar pedidos web y WhatsApp':'Reanudar pedidos web y WhatsApp';
+  shopToggle.textContent=(state?'Pausar pedidos en ':'Reanudar pedidos en ')+shopChannels;
   shopStatus.setAttribute('data-state',state?'open':'paused');
-  shopStatus.textContent=state?'Recibiendo pedidos web. WhatsApp usa la misma pausa si está conectado.':'Nuevos pedidos web en pausa. WhatsApp también se pausa. Los anteriores se siguen atendiendo.';
+  shopStatus.textContent=state?'Recibiendo pedidos en '+shopChannels+'.':'Nuevos pedidos en pausa en '+shopChannels+'. Los anteriores se siguen atendiendo.';
  }
  async function refreshOperatorSummary(epoch){
   void refreshLowStock(epoch);
   const [shop,totals]=await Promise.allSettled([api('/api/operators/shop'),api('/api/operators/cash-summary')]);
   if(!active||epoch!==version)return;
-  if(!shopBusy&&shop.status==='fulfilled')showShop(shop.value.ordersOpen);
+  if(!shopBusy&&shop.status==='fulfilled')showShop(shop.value.ordersOpen,shop.value.channels);
   if(cashToday&&totals.status==='fulfilled'&&Number.isSafeInteger(totals.value?.totalCents)&&Number.isSafeInteger(totals.value?.sales)){
    const v=totals.value;cashToday.textContent='Efectivo de mostrador hoy (Sonora): '+money(v.totalCents)+' · '+v.sales+' '+(v.sales===1?'venta':'ventas')+'.';cashToday.hidden=false;
   }
  }
  shopToggle.addEventListener('click',async()=>{
   if(!active||shopBusy||shopState===null)return;
-  if(shopState&&!window.confirm('¿Pausar nuevos pedidos web y WhatsApp? Los pedidos que ya entraron se siguen atendiendo.'))return;
+  if(shopState&&!window.confirm('¿Pausar nuevos pedidos en '+shopChannels+'? Los pedidos que ya entraron se siguen atendiendo.'))return;
   const epoch=version;shopBusy=true;shopToggle.disabled=true;
-  try{const v=await api('/api/operators/shop',{body:{ordersOpen:!shopState}});if(active&&epoch===version)showShop(v.ordersOpen);}
+  try{const v=await api('/api/operators/shop',{body:{ordersOpen:!shopState}});if(active&&epoch===version)showShop(v.ordersOpen,v.channels);}
   catch(error){if(active&&epoch===version){shopStatus.removeAttribute('data-state');shopStatus.textContent='No se confirmó el cambio. Actualiza Pedidos para verificar si la tienda está abierta.';shopState=null;shopToggle.hidden=true;}}
   finally{shopBusy=false;shopToggle.disabled=false;}
  });
@@ -829,7 +834,7 @@ async function startOperators() {
    resetRegister();resetTransferMonitor();
    stopPrintPolling();printRerun=false;if(printMonitor)printMonitor.hidden=true;receiptOrder=null;connectionLoaded=false;printerConnection.textContent='Consultando la impresión automática…';receiptQueue.hidden=true;
    closeMenuEditor({restore:false});menuList.replaceChildren();menuRows.clear();menuMessage.textContent='';
-   shopState=null;shopToggle.hidden=true;shopStatus.removeAttribute('data-state');shopStatus.textContent='Consultando pedidos web…';$('kitchen-sync').textContent='Sin actualización confirmada.';if(cashToday){cashToday.hidden=true;cashToday.textContent='';}
+   shopState=null;shopChannels='web';shopToggle.hidden=true;shopStatus.removeAttribute('data-state');shopStatus.textContent='Consultando canales de pedidos…';$('kitchen-sync').textContent='Sin actualización confirmada.';if(cashToday){cashToday.hidden=true;cashToday.textContent='';}
    $('stock-alert').hidden=true;$('stock-alert').textContent='';lowStockRevision++;
    inventory=null;inventoryTicket++;inventoryBusy=false;inventoryControls(false);recipeDraft.clear();recipeProduct='';movementIntent=null;$('inventory-content').hidden=true;
    for(const id of ['stock-list','recipe-lines','movement-list','movement-ingredient','recipe-ingredient','recipe-product'])$(id).replaceChildren();
@@ -911,11 +916,13 @@ async function startOperators() {
   if(printMonitorTitle.textContent!==heading)printMonitorTitle.textContent=heading;
   if(printMonitorDetail.textContent!==details)printMonitorDetail.textContent=details;
   printMonitorOrders.hidden=state==='connected'&&!pending&&!review;
+  if(printMonitorHelp){printMonitorHelp.hidden=!['offline','queue_unavailable','unknown'].includes(state);if(printMonitorHelp.hidden)printMonitorHelp.open=false;}
  }
  printMonitorOrders?.addEventListener('click',()=>{
   for(const id of ['crm-search','crm-source','crm-pay','crm-stage'])$(id).value='';
   switchView('crm');renderOrders();void refresh();
  });
+ printMonitorCheck?.addEventListener('click',()=>{stopPrintPolling();void checkPrinter();});
  function schedulePrintPolling(delay){
   if(active&&!document.hidden&&window.setTimeout&&printPoll===null){
    printPoll=window.setTimeout(()=>{printPoll=null;return checkPrinter();},delay);
@@ -926,6 +933,7 @@ async function startOperators() {
   if(printReading){printRerun=true;return;}
   const epoch=version,folio=receiptOrder?.folio;
   printReading=true;
+  if(printMonitorCheck)printMonitorCheck.disabled=true;
   let delay=5000;
   try{
    const data=await api('/api/operators/printing?monitor=1'+(folio?'&folio='+encodeURIComponent(folio):''));
@@ -941,6 +949,7 @@ async function startOperators() {
    showPrintConnection('unknown');paintPrintMonitor('unknown');
   }finally{
    printReading=false;
+   if(printMonitorCheck)printMonitorCheck.disabled=false;
    if(printRerun&&active){printRerun=false;void checkPrinter();}
    else if(epoch===version)schedulePrintPolling(delay);
   }

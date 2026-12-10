@@ -145,7 +145,7 @@ test('pausar tienda rechaza pedidos web nuevos, sin cerrar caja ni perder pagos 
  assert.equal(existing.status,200);
  const order=await existing.json();
  const pause=await f.post('/api/operators/shop',{ordersOpen:false},f.operator);
- assert.deepEqual(await pause.json(),{ordersOpen:false});
+ assert.deepEqual(await pause.json(),{ordersOpen:false,channels:['web']});
  assert.equal((await f.post('/api/operators/shop',{ordersOpen:true},{origin:site})).status,401);
  const blocked=await f.purchase([line()]);
  assert.equal(blocked.status,409);
@@ -155,7 +155,7 @@ test('pausar tienda rechaza pedidos web nuevos, sin cerrar caja ni perder pagos 
  assert.equal((await f.status(order.folio)).payment,'paid');
  assert.equal((await f.fulfill(order.folio,'preparing')).status,200);
  assert.equal((await f.status(order.folio)).fulfillmentStatus,'preparing');
- assert.deepEqual(await (await f.post('/api/operators/shop',{ordersOpen:true},f.operator)).json(),{ordersOpen:true});
+ assert.deepEqual(await (await f.post('/api/operators/shop',{ordersOpen:true},f.operator)).json(),{ordersOpen:true,channels:['web']});
  assert.equal((await f.purchase([line()])).status,200);
 });
 

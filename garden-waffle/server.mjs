@@ -356,7 +356,7 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
       if(typeof body?.ordersOpen!=='boolean')throw err(400,'Indica si se aceptan pedidos web.');
       db.setOrdersOpen(body.ordersOpen);
     }
-    return respond(200,{ordersOpen:db.ordersOpen()});
+    return respond(200,{ordersOpen:db.ordersOpen(),channels:['web',...(igOrderReady?['instagram']:[]),...(waReady?['whatsapp']:[])]});
    }
    if(m==='GET'&&p==='/api/operators/cash-register'){
     checkOps(req);
