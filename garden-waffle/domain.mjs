@@ -31,7 +31,9 @@ export function quote(items,mode,{includeLegacy=false,products=catalog}={}){
   const p=choices.find(x=>x.id===id);
   return {id,name:p.name,unit:p.cents,quantity};
  });
- if(counts.size&&[...counts.keys()].every(id=>choices.find(p=>p.id===id)?.kind==='topping'))throw new Error('Agrega al menos un waffle para pedir extras.');
+ const selected=[...counts.keys()].map(id=>choices.find(p=>p.id===id));
+ if(mode==='delivery'&&selected.some(p=>p.pickupOnly===true))throw new Error('El chocolate solo está disponible para recoger.');
+ if(selected.length&&selected.every(p=>p.kind==='topping'&&p.pickupOnly!==true))throw new Error('Agrega al menos un waffle para pedir extras.');
  const subtotal=lines.reduce((n,l)=>n+l.unit*l.quantity,0),delivery=mode==='delivery'?DELIVERY_MINOR:0;
  return {lines,subtotal,delivery,total:subtotal+delivery};
 }
