@@ -1,24 +1,23 @@
-# Toppings por waffle
+# Recetas y toppings por waffle
 
-1. En la tienda, abre un waffle y elige los toppings disponibles antes de agregarlo. Puedes dejarlo sin extras.
-2. El precio del extra se suma por pieza. Si dos waffles iguales llevan opciones diferentes, aparecen en renglones separados en el carrito y en el pedido.
-3. El servidor vuelve a calcular el importe con el menú vigente. Un topping agotado, un precio desactualizado o una combinación que no admite entrega no se cobra.
-4. La selección queda guardada con el pedido. Caja, Cocina y la comanda indican el topping junto al waffle correspondiente.
+En el menú, **Elegir toppings** muestra solo los extras compatibles con el waffle. Los precios se suman por pieza. Caja, Cocina y la comanda conservan los extras del renglón correspondiente. El servidor valida la misma compatibilidad y vuelve a calcular el total antes de abrir Stripe. Los waffles se pueden comprar sin extras.
 
-## Recetas de inventario
+| Waffle | Receta sugerida por pieza | Toppings opcionales |
+|---|---|---|
+| Fresa y crema | 100 g de mezcla, 60 g de fresa, 35 g de crema | Fresa extra, chocolate |
+| Chicken Waffle Spicy Honey | 100 g de mezcla, 100 g de pollo crujiente, 20 ml de miel picante | Miel picante extra, pollo extra |
+| Pollo BBQ | 100 g de mezcla, 100 g de pollo crujiente, 20 ml de BBQ | BBQ extra, pollo extra |
+| Jamón y queso | 100 g de mezcla, 45 g de jamón, 35 g de queso | Queso extra, jamón extra |
+| Plátano con chocolate | 100 g de mezcla, 60 g de plátano, 20 g de chocolate | Plátano extra, chocolate extra |
+| Azúcar y canela | 100 g de mezcla, 12 g de azúcar con canela | Crema extra, azúcar con canela extra |
 
-En **Caja → Inventario**, se configura por separado la receta del waffle y la receta de cada topping. Para probar el flujo en una base de pruebas, por ejemplo:
+Los extras nuevos no se venden sueltos. Chocolate de $12 conserva su compra individual y su modalidad de recogida; cuando se agrega como topping también requiere recogida. Los demás extras admiten ambas modalidades. Caja → Menú permite cambiar los precios y pausar extras.
 
-- Fresa y crema: 100 g de mezcla por pieza.
-- Chocolate: 20 g de chocolate por porción.
-- Pedido de dos waffles con Chocolate y uno sin topping: 300 g de mezcla y 40 g de chocolate.
+## Activar descuentos de inventario
 
-El ejemplo no fija porciones de venta ni existencias reales. La cocina define sus cantidades en gramos, mililitros o piezas. Si no hay una receta registrada, ese producto no descuenta un insumo supuesto.
+1. En **Caja → Inventario**, elige un waffle o topping y pulsa **Cargar receta sugerida**.
+2. Revisa los gramajes. Si ya llevas un insumo equivalente con otra clave, cámbialo en el borrador por el insumo existente y conserva una sola clave para ese ingrediente.
+3. Guarda la receta cuando esté revisada. El sistema avisa si el stock no alcanza para preparar una pieza. Los insumos nuevos se registran en cero, no como entradas ficticias. Registra las existencias contadas.
+4. Repite para los extras que quieras descontar. La receta activa base y las recetas activas de los extras se suman por pieza. Las recetas sugeridas solas no descuentan inventario ni sustituyen recetas existentes.
 
-## Criterios de prueba
-
-- Waffle sin topping y el mismo waffle con topping no se mezclan.
-- El precio del topping se suma por unidad seleccionada, no una sola vez por pedido.
-- La cantidad y la receta se aplican tanto si el topping es independiente como si viene con el waffle.
-- Un aviso de pago no confirmado no imprime ni descuenta; repetir el aviso válido no duplica ninguno de los dos.
-- Los productos totalmente independientes y los pedidos anteriores se conservan.
+Las medidas se proponen para iniciar y son editables. Este cambio no toca los pedidos existentes ni modifica existencias de producción. La compatibilidad predeterminada y las plantillas viven en `waffle-recipes.mjs`.

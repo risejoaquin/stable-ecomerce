@@ -27,12 +27,15 @@ export function quote(items,mode,{includeLegacy=false,products=catalog}={}){
  for(const item of items){
   const p=item&&choicesById.get(item.id);
   if(!p||!Number.isInteger(item.quantity)||item.quantity<1)throw new Error('Producto o cantidad inválidos.');
+  if(p.modifierOnly)throw new Error('Este extra solo se vende junto con un waffle compatible.');
   const extras=item.toppings===undefined?[]:item.toppings;
   if(!Array.isArray(extras)||extras.length>5||extras.some(id=>typeof id!=='string')||new Set(extras).size!==extras.length)
    throw new Error('Selecciona hasta 5 extras distintos por waffle.');
   if(extras.length&&p.kind==='topping')throw new Error('Solo los waffles pueden llevar extras.');
   const toppingProducts=[...extras].sort().map(id=>choicesById.get(id));
   if(toppingProducts.some(t=>!t||t.kind!=='topping'))throw new Error('Extra no válido.');
+  if(Array.isArray(p.allowedToppings)&&extras.some(id=>!p.allowedToppings.includes(id)))
+   throw Object.assign(new Error('Ese topping no está disponible para este waffle. Edita tu selección.'),{status:409,code:'topping_incompatible'});
   if(toppingProducts.some(t=>t.paused||t.hidden||t.available===0))throw unavailable();
   selected.push(p,...toppingProducts);
   const qty=(totals.get(p.id)??0)+item.quantity;if(qty>10)throw new Error('Máximo 10 por producto.');
