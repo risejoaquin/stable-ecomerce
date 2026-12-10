@@ -28,6 +28,11 @@
 <p id="auth-message" class="message" role="status">Comprobando la sesión…</p>
 <div id="operator-panel" hidden>
   <div class="ops-toolbar"><div class="shop-availability"><span id="shop-status" role="status">Consultando pedidos web…</span><button id="shop-toggle" type="button" class="outline" hidden>Pausar pedidos web</button></div><button id="stock-alert" type="button" class="stock-alert" aria-live="polite" hidden></button><button id="sign-out" type="button" class="text-action">Cerrar sesión</button></div>
+  <div class="ops-transfer-monitor" aria-label="Avisos de transferencias">
+    <p id="transfer-monitor-status" role="status" aria-atomic="true">Consultando transferencias…</p>
+    <button id="transfer-monitor-open" class="stock-alert" type="button" hidden>Revisar transferencia</button>
+    <button id="transfer-monitor-sound" class="outline" type="button" aria-pressed="false">Activar sonido</button>
+  </div>
   <nav class="ops-nav" aria-label="Vistas de operación">
     <button type="button" class="outline" id="view-pos" aria-controls="panel-pos" aria-pressed="true">Caja</button>
     <button type="button" class="outline" id="view-crm" aria-controls="crm" aria-pressed="false">Pedidos</button>
