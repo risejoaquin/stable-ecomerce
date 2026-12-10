@@ -89,7 +89,9 @@ function migrateWhatsAppSource(db){
  } catch(error){db.exec('ROLLBACK');throw error;}
  finally{db.exec('PRAGMA foreign_keys=ON');}
 }
-export function openStore(path){
+export function openStore(path,{pickupChocolateCents=0}={}){
+ const pickupChocolate=Number.isSafeInteger(pickupChocolateCents)&&pickupChocolateCents>=1000&&pickupChocolateCents<=1000000
+  ?{id:'chocolate_recoger',name:'Chocolate',title:'Chocolate',description:'Porción de chocolate. Disponible para recoger.',tag:'Extra',kind:'topping',pickupOnly:true,hidden:false,color:'berry',cents:pickupChocolateCents}:null;
  if(path!==':memory:')mkdirSync(dirname(path),{recursive:true});
  const db=new DatabaseSync(path);
  db.exec('PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;');
@@ -169,6 +171,7 @@ export function openStore(path){
    ON CONFLICT(sku) DO UPDATE SET title=excluded.title,description=excluded.description,tag=excluded.tag,kind=excluded.kind,hidden=excluded.hidden`);
  const allProducts=()=>{
   const catalog=new Map(baseCatalog.map(p=>[p.id,{...p,kind:'waffle',hidden:false}]));
+  if(pickupChocolate)catalog.set(pickupChocolate.id,pickupChocolate);
   for(const row of detailRows.all()){
    const {sku:id,title,description,tag,kind,hidden}=row;
    catalog.set(id,{...catalog.get(id),id,name:title,title,description,tag,kind,hidden:!!hidden,color:catalog.get(id)?.color??'berry'});

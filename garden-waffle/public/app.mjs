@@ -230,18 +230,22 @@ function render(focusCartControl){
   r.className+=' cart-line';r.append(controls);out.append(r);}
  if(!count)out.append(el('p','Tu carrito está vacío.'));
  const delivery=$('mode').value==='delivery',shipping=delivery&&count>0?deliveryFee:0;
- const onlyExtras=count>0&&[...cart.keys()].every(id=>products.find(p=>p.id===id)?.kind==='topping');
+ const selected=[...cart.keys()].map(id=>products.find(p=>p.id===id)).filter(Boolean);
+ const onlyExtras=count>0&&selected.every(p=>p.kind==='topping'&&p.pickupOnly!==true);
+ const pickupConflict=delivery&&selected.some(p=>p.pickupOnly===true);
+ const pickupHint='El chocolate solo está disponible para recoger. Cambia la modalidad o retíralo del carrito.';
  $('address-label').hidden=!delivery;$('address').required=delivery;
  $('pickup-checkout').hidden=delivery||!pickupAddress;
  $('count').textContent=count;
  const cartAmount=$('cart-link-total');cartAmount.hidden=!count;cartAmount.textContent=count?money(subtotal+shipping):'';
  $('totals').replaceChildren(row('Subtotal',money(subtotal)),row('Envío',money(shipping)),row('Total',money(subtotal+shipping)));
  $('shop-paused').hidden=ordersOpen;
- b.disabled=!ordersOpen||(!stripe&&!payCash)||!count||onlyExtras||checkoutHeld||checkoutBusy||(!cartNeedsRefresh&&basketAboveAvailability(cart));
+ b.disabled=!ordersOpen||(!stripe&&!payCash)||!count||onlyExtras||pickupConflict||checkoutHeld||checkoutBusy||(!cartNeedsRefresh&&basketAboveAvailability(cart));
  b.textContent=checkoutBusy?(cartNeedsRefresh?'Actualizando menú…':'Preparando el pago…'):checkoutHeld?'Esperando confirmación…':cartNeedsRefresh?'Actualizar menú':payCash?'Pedir para pagar en efectivo':'Continuar con Stripe';
  b.formNoValidate=cartNeedsRefresh;
- if(onlyExtras&&!locked)msg.textContent='Agrega al menos un waffle para pedir extras.';
- else if(msg.textContent==='Agrega al menos un waffle para pedir extras.')msg.textContent='';
+ if(pickupConflict&&!locked)msg.textContent=pickupHint;
+ else if(onlyExtras&&!locked)msg.textContent='Agrega al menos un waffle para pedir extras.';
+ else if([pickupHint,'Agrega al menos un waffle para pedir extras.'].includes(msg.textContent))msg.textContent='';
  if(focusCartControl){out.tabIndex=-1;(restoreControl??out).focus();}
 
 }
@@ -274,7 +278,7 @@ await loadCatalog();
 $('tracking-refresh').addEventListener('click',refreshTracking);
 $('order').addEventListener('input',()=>{if(catalogReady)saveCart();render();});
 $('order').addEventListener('submit',async e=>{
- e.preventDefault();if(!catalogReady||!cart.size||!ordersOpen||privateStripeTrial&&!stripe||checkoutBusy||checkoutHeld||(!cartNeedsRefresh&&basketAboveAvailability(cart)))return;checkoutBusy=true;render();
+ e.preventDefault();if($('mode').value==='delivery'&&products.some(p=>p.pickupOnly===true&&cart.has(p.id))){render();return;}if(!catalogReady||!cart.size||!ordersOpen||privateStripeTrial&&!stripe||checkoutBusy||checkoutHeld||(!cartNeedsRefresh&&basketAboveAvailability(cart)))return;checkoutBusy=true;render();
  try{
   if(cartNeedsRefresh){
    try{await refreshCartMenu();msg.textContent='Menú actualizado. Revisa tu carrito antes de continuar.';}

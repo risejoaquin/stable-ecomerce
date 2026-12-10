@@ -72,3 +72,31 @@ test('reabrir una base anterior conserva edición de precio e historial sin seed
   assert.ok(db.inventory.dto().products.every(p=>p.recipe.length===0));
  }finally{db?.close();rmSync(dir,{recursive:true,force:true});}
 });
+
+test('chocolate de $12: se vende solo para recoger, sin habilitar otros extras sueltos ni alterar el chocolate histórico',async t=>{
+ const db=openStore(':memory:',{pickupChocolateCents:1200});
+ const id='chocolate_recoger',order={requestId:randomUUID(),items:[{id,quantity:1}],mode:'pickup',name:'QA',expectedUnits:{[id]:1200}};
+ let created=0;
+ const server=makeServer({db,site:'https://garden.example',stripeKey:'sk_test_fixture',webhookSecret:'whsec_test_fixture',fetcher:async(url,opts)=>{
+  assert.match(String(url),/\/checkout\/sessions$/);
+  const form=new URLSearchParams(opts.body);
+  assert.equal(form.get('line_items[0][price_data][unit_amount]'),'1200');
+  assert.equal(form.get('line_items[0][price_data][product_data][name]'),'Chocolate');
+  created++;
+  return new Response(JSON.stringify({id:'cs_test_chocolatepickup',livemode:false,currency:'mxn',amount_total:1200,metadata:{request_id:form.get('metadata[request_id]')},status:'open',payment_status:'unpaid',url:'https://checkout.stripe.com/c/pay/cs_test_chocolatepickup'}),{status:200});
+ }});
+ await new Promise(done=>server.listen(0,'127.0.0.1',done));
+ t.after(async()=>{await new Promise(done=>server.close(done));db.close();});
+ const host='http://127.0.0.1:'+server.address().port;
+ const menu=(await (await fetch(host+'/api/catalog')).json()).catalog;
+ const chocolate=menu.find(p=>p.id===id);assert.equal(chocolate.kind,'topping');assert.equal(chocolate.pickupOnly,true);assert.equal(chocolate.cents,1200);
+ assert.throws(()=>quote([{id:'nutella',quantity:1}],'pickup',{products:[{id:'nutella',kind:'topping',cents:1000}]}),/Agrega al menos un waffle/);
+ assert.equal(quote([{id:'chocolate',quantity:1}],'pickup',{includeLegacy:true}).total,10500);
+ const post=b=>fetch(host+'/api/checkout',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});
+ const delivery=await post({...order,mode:'delivery',address:'Calle de prueba'});assert.equal(delivery.status,400);
+ assert.match((await delivery.json()).error,/solo está disponible para recoger/);assert.equal(created,0);
+ const checkout=await post(order);
+ assert.equal(checkout.status,200);assert.equal(created,1);
+ const status=await (await fetch(host+'/api/status/'+(await checkout.json()).folio)).json();
+ assert.equal(status.total,1200);assert.equal(status.payment,'unpaid');assert.equal(status.fulfillment,'pickup');
+});
