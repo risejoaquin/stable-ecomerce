@@ -809,10 +809,11 @@ test('Caja avisa y suena sin recargar; abre el folio sin aprobar ni imprimir',as
  assert.equal(get('panel-pos').hidden,false);assert.equal(beeps,4);
  await tick();assert.equal(beeps,4);
  const proof={status:'pendingReview',hasReceipt:true,receiptVersion:'receipt-1'};
- snapshot=[{...incoming,transferReview:proof},old];await tick();assert.equal(beeps,4);
+ snapshot=[{...incoming,transferReview:proof},old];await tick();assert.equal(beeps,6);
+ await tick();assert.equal(beeps,6);
  const rejected={...proof,notReflectedAt:123};
- snapshot=[{...incoming,transferReview:rejected},old];await tick();assert.equal(beeps,4);
- snapshot=[{...incoming,transferReview:{...rejected,receiptVersion:'receipt-2'}},old];await tick();assert.equal(beeps,6);
+ snapshot=[{...incoming,transferReview:rejected},old];await tick();assert.equal(beeps,6);
+ snapshot=[{...incoming,transferReview:{...rejected,receiptVersion:'receipt-2'}},old];await tick();assert.equal(beeps,8);
  get('crm-search').value='filtro que no coincide';
  await get('transfer-monitor-open').fire('click');
  assert.equal(get('order-detail').open,true);
@@ -820,7 +821,7 @@ test('Caja avisa y suena sin recargar; abre el folio sin aprobar ni imprimir',as
  assert.equal(printed,0);
  assert.ok(!requests.some(path=>/transfer-review|print-manual|fulfillment/.test(path)));
  snapshot=[{...incoming,payment:'paid',transferReview:{status:'approved'}}];await tick();
- assert.equal(get('transfer-monitor-open').hidden,true);assert.equal(beeps,6);
+ assert.equal(get('transfer-monitor-open').hidden,true);assert.equal(beeps,8);
  await get('sign-out').fire('click');
  assert.equal(get('operator-panel').hidden,true);assert.equal([...timers.values()].some(x=>x.ms===10000),false);
 });
@@ -960,7 +961,7 @@ test('la alerta de la comandera sigue visible en Cocina, Menú e Inventario; con
  await page.get('print-monitor-check').fire('click');await turn();
  assert.match(page.get('print-monitor-title').textContent,/activo/);
  assert.match(checkNote.textContent,/Revisión a las .*Conector activo/);
- assert.equal(native.hidden,true);
+ assert.equal(native.hidden,false);
  assert.equal(page.get('print-monitor-orders').hidden,true);
  assert.equal(page.get('print-monitor-help').hidden,true);
 });
