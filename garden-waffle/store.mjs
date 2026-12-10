@@ -12,7 +12,8 @@ const ordersDefinition=name=>`CREATE TABLE ${name}(
   created TEXT NOT NULL, source TEXT NOT NULL CHECK (source IN ('web','pos','instagram','whatsapp')),
   payment TEXT NOT NULL CHECK(payment IN ('unpaid','paid','cash')),
   fulfillment TEXT NOT NULL, total_minor INTEGER NOT NULL,
-  payload TEXT NOT NULL, stripe_session TEXT UNIQUE
+  payload TEXT NOT NULL, stripe_session TEXT UNIQUE,
+  stripe_mode TEXT NOT NULL DEFAULT 'test' CHECK(stripe_mode IN ('test','live'))
  );`;
 function fsyncPath(path){
  const fd=openSync(path,'r');try{fsyncSync(fd);}finally{closeSync(fd);}
@@ -125,6 +126,9 @@ export function openStore(path){
  );
  
  `);
+ if(!db.prepare('PRAGMA table_info(gw_orders)').all().some(c=>c.name==='stripe_mode')){
+  db.exec("ALTER TABLE gw_orders ADD COLUMN stripe_mode TEXT NOT NULL DEFAULT 'test' CHECK(stripe_mode IN ('test','live'))");
+ }
  const insert=db.prepare('INSERT OR IGNORE INTO gw_orders (request_id,fingerprint,folio,created,source,payment,fulfillment,total_minor,payload) VALUES(?,?,?,?,?,?,?,?,?)');
  const orderSelect=`SELECT gw_orders.*,gw_stripe_checkout_states.status AS checkout_state,
   gw_web_cash_receipts.received AS cash_received,gw_fulfillment.stage AS fulfillment_stage,gw_fulfillment.changed AS fulfillment_changed
@@ -288,7 +292,14 @@ export function openStore(path){
    db.prepare('INSERT OR IGNORE INTO gw_web_cash_receipts VALUES(?,?)').run(id,when);
    return map(get.get(id));
   },
-  put(input){insert.run(input.request_id,input.fingerprint,input.folio,input.created,input.source,input.payment,input.fulfillment,input.total_minor,JSON.stringify(input.details));return map(get.get(input.request_id));},
+  put(input){
+   if(input.stripe_mode==='live'){
+    if(input.source!=='web'||input.payment!=='unpaid')throw new Error('Modo Stripe no válido para este pedido.');
+    db.prepare("INSERT OR IGNORE INTO gw_orders (request_id,fingerprint,folio,created,source,payment,fulfillment,total_minor,payload,stripe_mode) VALUES(?,?,?,?,?,?,?,?,?,'live')")
+     .run(input.request_id,input.fingerprint,input.folio,input.created,input.source,input.payment,input.fulfillment,input.total_minor,JSON.stringify(input.details));
+   }else insert.run(input.request_id,input.fingerprint,input.folio,input.created,input.source,input.payment,input.fulfillment,input.total_minor,JSON.stringify(input.details));
+   return map(get.get(input.request_id));
+  },
   get:id=>map(get.get(id)),folio:folio=>map(byFolio.get(folio)),
   list:()=>db.prepare(orderSelect+' ORDER BY created DESC LIMIT 100').all().map(map),
   ordersOpen:()=>db.prepare("SELECT val FROM gw_pilot_settings WHERE name='web_open'").get()?.val!==0,

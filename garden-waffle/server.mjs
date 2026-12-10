@@ -34,10 +34,16 @@ const clean=(x,max)=>typeof x==='string'?x.trim().replace(/\s+/g,' ').slice(0,ma
 const err=(status,message,extra={})=>Object.assign(new Error(message),{status,...extra});
 const digest=x=>createHash('sha256').update(x).digest();
 const same=(a,b)=>typeof a==='string'&&typeof b==='string'&&timingSafeEqual(digest(a),digest(b));
-const stripeSessionId=id=>typeof id==='string'&&/^cs_test_[a-zA-Z0-9_]+$/.test(id);
+const stripeSessionId=(id,mode)=>typeof id==='string'&&/^[a-zA-Z0-9_]+$/.test(id)&&id.startsWith('cs_'+mode+'_')&&id.length>mode.length+4;
+const isLiveOrder=o=>o?.source==='web'&&o?.stripe_mode==='live';
+const privateHold=()=>err(409,'La prueba privada no prepara pedidos ni imprime comandas.',{code:'private_trial_no_fulfillment'});
+function canonicalTrialOrigin(value){
+ try{const u=new URL(value);return u.protocol==='https:'&&u.origin===value&&!u.username&&!u.password?u.origin:'';}
+ catch{return '';}
+}
 const checkoutStatus=o=>o.payment==='cash'?(o.cash_received?'cash_received':'cash_due'):o.payment==='paid'?'paid':o.checkout_state||'open';
 const remoteCash=o=>['web','whatsapp','instagram'].includes(o.source)&&o.payment==='cash';
-const publicOrder=o=>({folio:o.folio,payment:o.payment,total:o.total_minor,source:o.source,created:o.created,fulfillment:o.fulfillment,fulfillmentStatus:operationalStatus(o),...(o.source==='web'||remoteCash(o)?{checkoutStatus:checkoutStatus(o)}:{})});
+const publicOrder=o=>({folio:o.folio,payment:o.payment,total:o.total_minor,source:o.source,...(o.source==='web'&&o.payment!=='cash'?{stripeMode:o.stripe_mode??'test'}:{}),created:o.created,fulfillment:o.fulfillment,fulfillmentStatus:isLiveOrder(o)?'awaiting_payment':operationalStatus(o),...(o.source==='web'||remoteCash(o)?{checkoutStatus:checkoutStatus(o)}:{})});
 const CHECKOUT_RETRY_WINDOW_MS=23*3600*1000;
 async function jsonBody(req,max=32*1024){
  const chunks=[];let len=0;
@@ -60,9 +66,17 @@ function googlePickupEmbed(value){
   return u.origin==='https://www.google.com'&&u.pathname==='/maps/embed'&&!u.username&&!u.password&&!u.hash&&u.searchParams.has('pb')&&[...u.searchParams.keys()].every(k=>k==='pb')?u.href:'';
  }catch{return '';}
 }
-export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site='',pickupAddress='',pickupMapEmbed='',fetcher=fetch,zernio={},zernioWhatsApp={},instagramOrderQA=false,instagramPrintQA=false,cashNow=Date.now,printToken='',printNow=Date.now,webCash=false,instagramTransferQA=false,transferNow=Date.now}){
+export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site='',pickupAddress='',pickupMapEmbed='',fetcher=fetch,zernio={},zernioWhatsApp={},instagramOrderQA=false,instagramPrintQA=false,cashNow=Date.now,printToken='',printNow=Date.now,webCash=false,instagramTransferQA=false,transferNow=Date.now,privateStripeTrial=false,trialOrigin='',trialMaxCents=0,liveStripeKey='',liveWebhookSecret=''}){
+ const stripeMode=privateStripeTrial?'live':'test';
+ if(privateStripeTrial){
+  stripeKey=liveStripeKey;webhookSecret=liveWebhookSecret;webCash=false;printToken='';
+  zernio={};zernioWhatsApp={};
+ }
+ const liveConfig=canonicalTrialOrigin(site)!==''&&site===trialOrigin&&Number.isSafeInteger(trialMaxCents)&&trialMaxCents>=1000&&trialMaxCents<=100000&&
+  typeof operatorKey==='string'&&operatorKey.length>=24&&operatorKey.length<=300&&operatorKey===operatorKey.trim();
  const mapEmbed=pickupAddress.trim()?googlePickupEmbed(pickupMapEmbed):'';
- const canStripe=/^(?:sk|rk)_test_/.test(stripeKey)&&/^whsec_/.test(webhookSecret)&&/^https:\/\/[^/]+$/.test(site);
+ const canStripe=(privateStripeTrial?liveConfig&&/^(?:sk|rk)_live_[a-zA-Z0-9_]+$/.test(stripeKey):/^(?:sk|rk)_test_/.test(stripeKey))
+  &&/^whsec_/.test(webhookSecret)&&/^https:\/\/[^/]+$/.test(site);
  const igReady=isZernioPilotReady(zernio);
  const igOrderReady=igReady&&instagramOrderQA===true;
  const igPrintReady=igOrderReady&&instagramPrintQA===true;
@@ -74,11 +88,11 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
  let printSeen=null;
  const printHealth=()=>!printOn?'disabled':printSeen!==null&&printNow()-printSeen<20000?'connected':'offline';
  const checkOps=req=>auth.check(req);
- const refunds=makeStripeRefunds({db,stripeKey,fetcher});
+ const refunds=makeStripeRefunds({db,stripeKey,fetcher,stripeMode});
  const stockStatus=o=>{const status=db.inventory.state(o.request_id);return status==='open'?'untracked':status;};
  const printable=id=>{
   const o=db.get(id);
-  if(!o||stockStatus(o)==='hold'||o.source==='instagram'&&!igOrderReady)return false;
+  if(!o||isLiveOrder(o)||stockStatus(o)==='hold'||o.source==='instagram'&&!igOrderReady)return false;
   return o.source==='pos'&&o.payment==='cash'||(o.source==='web'&&o.payment==='paid'||remoteCash(o)||confirmedTransfer(o))&&operationalStatus(o)==='received'
    &&!['full','pending'].includes(refunds.summary(o).refundStatus);
  };
@@ -125,13 +139,13 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
   if(state==='processing')throw err(409,'Stripe está procesando este pago. No inicies otro intento para este pedido.',detail);
  }
  function sessionMatches(o,s){
-  return stripeSessionId(s?.id)&&s.currency==='mxn'&&s.amount_total===o.total_minor&&s.metadata?.request_id===o.request_id;
+  return (o.stripe_mode??'test')===stripeMode&&stripeSessionId(s?.id,stripeMode)&&(!privateStripeTrial||s.metadata?.gw_stripe_mode==='live')&&s.currency==='mxn'&&s.amount_total===o.total_minor&&s.metadata?.request_id===o.request_id;
  }
  function recordCheckout(o,s,state){
   if(state==='paid'){
    db.zTransaction(()=>{const paidNow=db.pay(o.request_id,s.id,s.amount_total);
      refunds.notePaid(o,s.payment_intent);
-     if(paidNow){db.inventory.settle(db.get(o.request_id));printIfReady(o.request_id);}});
+     if(paidNow&&!isLiveOrder(o)){db.inventory.settle(db.get(o.request_id));printIfReady(o.request_id);}});
   }else if(o.payment!=='paid')db.checkoutStage(o.request_id,state);
  }
  async function stripeCheckoutRequest(path,init={}){
@@ -144,7 +158,7 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
   return body;
  }
  function checkoutUrl(o,s){
-  if(s?.livemode!==false||!sessionMatches(o,s)||(o.stripe_session&&o.stripe_session!==s.id))throw err(502,'No se pudo verificar la sesión de pago.');
+  if(s?.livemode!==(stripeMode==='live')||!sessionMatches(o,s)||(o.stripe_session&&o.stripe_session!==s.id))throw err(502,'No se pudo verificar la sesión de pago.');
   if(!o.stripe_session&&db.checkout(o.request_id,s.id).stripe_session!==s.id)throw err(409,'Referencia de pago diferente.');
   if(s.payment_status==='paid')recordCheckout(o,s,'paid');
   else if(s.status==='expired'&&s.payment_status==='unpaid')recordCheckout(o,s,'expired');
@@ -156,17 +170,19 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
   return url.href;
  }
  async function checkout(o){
+  if((o.stripe_mode??'test')!==stripeMode)throw err(409,'Este intento es de otro entorno. No se creó un cobro.',{code:'checkout_mode_changed'});
   checkCheckoutState(o);
   // Reuse the known session by querying Stripe, not by replaying a create request.
   if(o.stripe_session){
-   if(!stripeSessionId(o.stripe_session))throw err(502,'La sesión de pago no es válida.');
+   if(!stripeSessionId(o.stripe_session,stripeMode))throw err(502,'La sesión de pago no es válida.');
    const s=await stripeCheckoutRequest('/'+encodeURIComponent(o.stripe_session));
    return checkoutUrl(o,s);
   }
   // Stripe may discard an idempotency key after 24 hours. An old unknown attempt must not recreate a session.
   if(Date.now()-Date.parse(o.created)>=CHECKOUT_RETRY_WINDOW_MS)throw err(409,'El intento anterior requiere revisión. No se abrirá otro pago automáticamente.',{code:'checkout_retry_window_closed',folio:o.folio});
   const data=new URLSearchParams({mode:'payment',success_url:site+'/?pedido='+o.folio,cancel_url:site+'/?cancelado=1','metadata[request_id]':o.request_id});
-  // Checkout uses the sandbox Dashboard’s eligible payment-method configuration.
+  // Private trial is card-only; no other payment methods are opened by this opt-in.
+  if(privateStripeTrial){data.set('payment_method_types[0]','card');data.set('metadata[gw_stripe_mode]','live');}
   const items=[...o.details.lines,...(o.details.delivery?[{name:'Entrega a domicilio',unit:o.details.delivery,quantity:1}]:[])];
   items.forEach((v,i)=>{const k='line_items['+i+']';data.set(k+'[price_data][currency]','mxn');data.set(k+'[price_data][product_data][name]',v.name);data.set(k+'[price_data][unit_amount]',v.unit);data.set(k+'[quantity]',v.quantity);});
   const s=await stripeCheckoutRequest('',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded','Idempotency-Key':o.request_id},body:data});
@@ -206,6 +222,7 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
     if(!o)throw err(404,'Pedido no localizado.');
     const reservation=db.zTransaction(()=>{
      const current=db.get(o.request_id);
+     if(privateStripeTrial||isLiveOrder(current))throw privateHold();
      if(operationalStatus(current)==='awaiting_payment')throw err(409,'El pedido aún no tiene pago confirmado.',{code:'print_unpaid'});
      if(current.source==='instagram'&&!igPrintReady)throw err(409,'La impresión de prueba de Instagram no está habilitada.',{code:'instagram_print_qa_disabled'});
      if(stockStatus(current)==='hold')throw err(409,'El pedido está retenido por falta de ingredientes.',{code:'inventory_hold'});
@@ -216,7 +233,11 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
     return respond(200,{ok:true,printStatus:reservation.state});
    }
    if(m==='GET'&&p==='/healthz')return respond(db.ok()?200:503,{ok:db.ok()});
-   if(m==='GET'&&p==='/api/catalog')return respond(200,{catalog:db.catalog().filter(p=>!p.hidden).map(storefrontProduct),stripe:canStripe,...(webCash?{webCash:true}:{}),deliveryFee:DELIVERY_MINOR,ordersOpen:db.ordersOpen(),demo:true,pickupAddress:clean(pickupAddress,170),...(mapEmbed?{pickupMapEmbed:mapEmbed}:{})});
+   if(m==='GET'&&p==='/api/catalog'){
+    let stripeAllowed=canStripe;
+    if(privateStripeTrial)try{checkOps(req);}catch{stripeAllowed=false;}
+    return respond(200,{...(privateStripeTrial?{privateStripeTrial:true,stripeMode:'live'}:{}),catalog:db.catalog().filter(p=>!p.hidden).map(storefrontProduct),stripe:stripeAllowed,...(webCash?{webCash:true}:{}),deliveryFee:DELIVERY_MINOR,ordersOpen:db.ordersOpen(),demo:!privateStripeTrial,pickupAddress:clean(pickupAddress,170),...(mapEmbed?{pickupMapEmbed:mapEmbed}:{})});
+   }
    if(m==='GET'&&p==='/api/operators/menu'){checkOps(req);return respond(200,{catalog:db.catalog()});}
    const menuRoute=p.match(/^\/api\/operators\/menu\/([a-z0-9_-]{1,40})$/);
    if(m==='POST'&&menuRoute){
@@ -278,6 +299,7 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
       const o=db.folio(stockRetryRoute[1]);
       if(!o)throw err(404,'Pedido no localizado.');
       if(!(o.source==='web'&&o.payment==='paid'||remoteCash(o))||!['hold','deducted'].includes(stockStatus(o)))throw err(409,'El pedido no tiene un descuento de stock pendiente.');
+      if(privateStripeTrial||isLiveOrder(o))throw privateHold();
       if(['full','pending'].includes(refunds.summary(o).refundStatus))throw err(409,'Este pedido está retenido por un reembolso.');
       db.inventory.settle(o);
       if(stockStatus(o)==='hold')throw err(409,'Faltan ingredientes. Registra la entrada y vuelve a intentar.',{code:'inventory_unavailable'});
@@ -345,6 +367,7 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
     const order=db.zTransaction(()=>{
      const o=db.folio(fulfillmentRoute[1]);
      if(!o)throw err(404,'Pedido no localizado.');
+     if(privateStripeTrial||isLiveOrder(o))throw privateHold();
      const current=operationalStatus(o);
      if(target===current)return staffOrder(o);
      if(stockStatus(o)==='hold')throw err(409,'Este pedido está retenido por falta de ingredientes.',{code:'inventory_hold'});
@@ -372,7 +395,7 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
     const refund=await refunds.start(o,body.requestId,amount);
     return respond(200,{refund,order:staffOrder(o)});
    }
-   if(m==='GET'&&/^\/api\/status\/[a-f\d-]{36}$/i.test(p)){const o=db.folio(p.split('/').at(-1));if(!o)throw err(404,'Pedido no localizado.');return respond(200,orderView(o));}
+   if(m==='GET'&&/^\/api\/status\/[a-f\d-]{36}$/i.test(p)){if(privateStripeTrial)checkOps(req);const o=db.folio(p.split('/').at(-1));if(!o)throw err(404,'Pedido no localizado.');if(!privateStripeTrial&&isLiveOrder(o))checkOps(req);return respond(200,orderView(o));}
    if(m==='POST'&&['/webhooks/zernio','/webhooks/zernio/whatsapp'].includes(p)){
     const whatsapp=p.endsWith('/whatsapp');
     if(!(whatsapp?waReady:igReady))throw err(503,whatsapp?'WhatsApp no configurado.':'Instagram no configurado.');
@@ -397,7 +420,8 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
     const {body,raw}=await jsonBody(req,128*1024);
     if(!canStripe||!validStripeSignature(raw,req.headers['stripe-signature'],webhookSecret))throw err(400,'Evento Stripe inválido.');
     const s=body?.data?.object;
-    if(body?.livemode===false&&s?.livemode!==true&&['checkout.session.completed','checkout.session.async_payment_succeeded','checkout.session.async_payment_failed','checkout.session.expired'].includes(body.type)&&stripeSessionId(s?.id)&&validRequestId(s.metadata?.request_id)){
+    if(body?.livemode!==(stripeMode==='live'))return respond(200,{ok:true});
+    if((privateStripeTrial?s?.livemode===true:s?.livemode!==true)&&['checkout.session.completed','checkout.session.async_payment_succeeded','checkout.session.async_payment_failed','checkout.session.expired'].includes(body.type)&&stripeSessionId(s?.id,stripeMode)&&validRequestId(s.metadata?.request_id)){
      const o=db.get(s.metadata.request_id);
      if(o?.source==='web'&&sessionMatches(o,s)){
       // Retry an authentic matching event that arrives before we persist the session.
@@ -411,7 +435,7 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
       }
      }
     }
-    if(body?.livemode===false&&['refund.created','refund.updated','refund.failed'].includes(body.type))refunds.fromEvent(s,body.created);
+    if(['refund.created','refund.updated','refund.failed'].includes(body.type))refunds.fromEvent(s,body.created);
     return respond(200,{ok:true});
    }
    if(m==='POST'&&['/api/checkout','/api/operators/sales'].includes(p)){
@@ -421,10 +445,13 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
     if(attempts.size>1000)for(const [k,v] of attempts)if(v.until<now)attempts.delete(k);
     let a=attempts.get(ip);if(!a||now>a.until){a={until:now+60000,n:0};attempts.set(ip,a);}
     if(++a.n>90)throw err(429,'Intenta de nuevo en un minuto.');
-    const pos=p.endsWith('/sales');if(pos)checkOps(req);
+    const pos=p.endsWith('/sales');if(pos||privateStripeTrial)checkOps(req);
+    if(pos&&privateStripeTrial)throw privateHold();
     const {body}=await jsonBody(req);
     if(!pos&&body?.paymentMethod!==undefined&&!['stripe','cash'].includes(body.paymentMethod))throw err(400,'Método de pago inválido.');
     const cashWeb=!pos&&body?.paymentMethod==='cash';
+    if(!pos&&!cashWeb&&(privateStripeTrial&&body?.expectedStripeMode!=='live'||!privateStripeTrial&&body?.expectedStripeMode==='live'))
+     throw err(409,'Cambió el entorno de cobro. Recarga antes de continuar.',{code:'checkout_mode_changed'});
     if(!pos&&!cashWeb&&!canStripe)throw err(503,'El pago en línea no está disponible.');
     if(cashWeb&&!webCash)throw err(409,'Por ahora no se aceptan pedidos web en efectivo.',{code:'cash_disabled'});
     if(!body||!validRequestId(body.requestId))throw err(400,'Identificador de pedido inválido.');
@@ -438,11 +465,12 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
      // Retries reproduce the original quote; only new purchases consult today's menu.
      const prices=existing?existing.details.lines.map(l=>({id:l.id,name:l.name,cents:l.unit})):menu;
      let q;try{q=quote(body.items,mode,{products:prices});}catch(e){throw err(400,e.message);}
-     if(!existing&&Object.hasOwn(body,'expectedUnits')){
+     if(!existing&&(privateStripeTrial||Object.hasOwn(body,'expectedUnits'))){
       const expected=body.expectedUnits;
       if(!expected||typeof expected!=='object'||Array.isArray(expected)||Object.keys(expected).length!==q.lines.length||q.lines.some(l=>!Number.isSafeInteger(expected[l.id])))throw err(400,'Confirma los precios del pedido.');
       if(q.lines.some(l=>expected[l.id]!==l.unit))throw err(409,'El precio del menú cambió. Revisa el nuevo total antes de confirmar.',{code:'menu_price_changed'});
      }
+     if(privateStripeTrial&&q.total>trialMaxCents)throw err(409,'El total supera el límite de esta prueba privada.',{code:'private_trial_amount_limit'});
      if(pos&&(!Number.isSafeInteger(cash)||cash<q.total||cash>10000000))throw err(400,'El efectivo debe cubrir el total.');
      const details={...q,name,address,cash,change:pos?cash-q.total:null};
      const fingerprint=digest(JSON.stringify(cashWeb?[source,mode,details,'cash']: [source,mode,details])).toString('hex');
@@ -452,8 +480,8 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
      }
      if(q.lines.some(l=>menu.some(p=>p.id===l.id&&(p.paused||p.hidden))))throw err(409,'Un producto del pedido está agotado. Ajusta las piezas antes de confirmar.',{code:'inventory_unavailable'});
      if(!pos&&!db.ordersOpen())throw err(409,'La cocina pausó los nuevos pedidos web. Conserva tu carrito.',{code:'store_closed'});
-     const order=db.put({request_id:body.requestId,folio:randomUUID(),fingerprint,source,payment:pos||cashWeb?'cash':'unpaid',created:new Date().toISOString(),fulfillment:mode,total_minor:q.total,details});
-     db.inventory.capture(order.request_id,order.details.lines);
+     const order=db.put({request_id:body.requestId,folio:randomUUID(),fingerprint,source,payment:pos||cashWeb?'cash':'unpaid',created:new Date().toISOString(),fulfillment:mode,total_minor:q.total,details,stripe_mode:stripeMode});
+     if(!privateStripeTrial)db.inventory.capture(order.request_id,order.details.lines);
      if(pos||cashWeb){db.inventory.settle(order);if(pos)db.cashRegister.capture(order.request_id);printIfReady(order.request_id);}
      return order;
     });
@@ -468,8 +496,11 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
  app.once('close',stop);return app;
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
- const db=openStore(process.env.GW_DB_PATH||'./data/garden.sqlite');
- const app=makeServer({db,operatorKey:process.env.GW_OPERATOR_KEY,stripeKey:process.env.GW_STRIPE_TEST_KEY,webhookSecret:process.env.GW_STRIPE_WEBHOOK_SECRET,site:process.env.GW_PUBLIC_URL,pickupAddress:process.env.GW_PICKUP_ADDRESS,pickupMapEmbed:process.env.GW_PICKUP_MAP_EMBED_URL,printToken:process.env.GW_KITCHEN_PRINT_TOKEN,webCash:process.env.GW_WEB_CASH==='1',instagramOrderQA:process.env.GW_ZERNIO_IG_ORDER_QA==='1',instagramPrintQA:process.env.GW_ZERNIO_IG_PRINT_QA==='1',instagramTransferQA:process.env.GW_ZERNIO_IG_TRANSFER_QA==='1',zernio:{secret:process.env.GW_ZERNIO_WEBHOOK_SECRET,apiKey:process.env.GW_ZERNIO_API_KEY,accountId:process.env.GW_ZERNIO_ACCOUNT_ID,profileId:process.env.GW_ZERNIO_PROFILE_ID,allowedSender:process.env.GW_ZERNIO_TEST_SENDER_ID,allowedConversation:process.env.GW_ZERNIO_TEST_CONVERSATION_ID},zernioWhatsApp:{secret:process.env.GW_ZERNIO_WA_WEBHOOK_SECRET,apiKey:process.env.GW_ZERNIO_WA_API_KEY,accountId:process.env.GW_ZERNIO_WA_ACCOUNT_ID,profileId:process.env.GW_ZERNIO_WA_PROFILE_ID,allowedSender:process.env.GW_ZERNIO_WA_TEST_SENDER_ID}});
+ const privateStripeTrial=process.env.GW_STRIPE_PRIVATE_TRIAL==='1';
+ const dbPath=process.env.GW_DB_PATH||'./data/garden.sqlite';
+ if(privateStripeTrial&&!/^\/[^\r\n]+\/stripe-private\.sqlite$/.test(dbPath))throw new Error('La prueba privada requiere un volumen dedicado con stripe-private.sqlite.');
+ const db=openStore(dbPath);
+ const app=makeServer({db,privateStripeTrial,trialOrigin:process.env.GW_STRIPE_PRIVATE_ORIGIN,trialMaxCents:Number(process.env.GW_STRIPE_PRIVATE_MAX_CENTS),liveStripeKey:process.env.GW_STRIPE_LIVE_KEY,liveWebhookSecret:process.env.GW_STRIPE_LIVE_WEBHOOK_SECRET,operatorKey:privateStripeTrial?process.env.GW_STRIPE_PRIVATE_OPERATOR_KEY:process.env.GW_OPERATOR_KEY,stripeKey:process.env.GW_STRIPE_TEST_KEY,webhookSecret:process.env.GW_STRIPE_WEBHOOK_SECRET,site:process.env.GW_PUBLIC_URL,pickupAddress:process.env.GW_PICKUP_ADDRESS,pickupMapEmbed:process.env.GW_PICKUP_MAP_EMBED_URL,printToken:process.env.GW_KITCHEN_PRINT_TOKEN,webCash:process.env.GW_WEB_CASH==='1',instagramOrderQA:process.env.GW_ZERNIO_IG_ORDER_QA==='1',instagramPrintQA:process.env.GW_ZERNIO_IG_PRINT_QA==='1',instagramTransferQA:process.env.GW_ZERNIO_IG_TRANSFER_QA==='1',zernio:{secret:process.env.GW_ZERNIO_WEBHOOK_SECRET,apiKey:process.env.GW_ZERNIO_API_KEY,accountId:process.env.GW_ZERNIO_ACCOUNT_ID,profileId:process.env.GW_ZERNIO_PROFILE_ID,allowedSender:process.env.GW_ZERNIO_TEST_SENDER_ID,allowedConversation:process.env.GW_ZERNIO_TEST_CONVERSATION_ID},zernioWhatsApp:{secret:process.env.GW_ZERNIO_WA_WEBHOOK_SECRET,apiKey:process.env.GW_ZERNIO_WA_API_KEY,accountId:process.env.GW_ZERNIO_WA_ACCOUNT_ID,profileId:process.env.GW_ZERNIO_WA_PROFILE_ID,allowedSender:process.env.GW_ZERNIO_WA_TEST_SENDER_ID}});
  app.listen(Number(process.env.PORT||3000),'0.0.0.0',()=>console.log('Garden Waffle listo'));
  process.once('SIGTERM',()=>app.close(()=>{db.close();process.exit(0);}));
 }
