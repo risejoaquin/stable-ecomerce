@@ -196,7 +196,7 @@ function expectedUnits(lines){
  const ids=[...new Set(lines.flatMap(({id,toppings=[]})=>[id,...toppings]))];
  return Object.fromEntries(ids.map(id=>[id,product(id)?.cents]));
 }
-function items(){return [...cart].sort(([a],[b])=>unpackLine(a).id.localeCompare(unpackLine(b).id)||a.localeCompare(b)).map(([key,quantity])=>{
+function items(basket=cart){return [...basket].sort(([a],[b])=>unpackLine(a).id.localeCompare(unpackLine(b).id)||a.localeCompare(b)).map(([key,quantity])=>{
  const {id,toppings}=unpackLine(key);
  return {id,quantity,...(toppings.length?{toppings}:{})};
 });}
@@ -208,8 +208,8 @@ function toppingPrice(toppings){return toppings.reduce((sum,id)=>sum+(product(id
 function fulfillmentConflict(basket=cart){return $('mode').value==='delivery'&&[...basket.keys()].some(key=>{
  const {id,toppings}=unpackLine(key);return [id,...toppings].some(sku=>product(sku)?.pickupOnly===true);
 });}
-function adjustCandidate(key,quantity,previousKey=null){
- const candidate=new Map(cart);if(previousKey)candidate.delete(previousKey);
+function adjustCandidate(key,quantity,previousKey=null,basket=cart){
+ const candidate=new Map(basket);if(previousKey)candidate.delete(previousKey);
  const n=(candidate.get(key)??0)+quantity;
  if(n<=0)candidate.delete(key);else candidate.set(key,n);
  return candidate;
@@ -218,13 +218,16 @@ function swapCart(candidate){
  cart.clear();for(const [key,n] of candidate)cart.set(key,n);saveCart();
 }
 let toppingDialogState=null;
-function openToppings(id,trigger,previousKey=null){
- if(checkoutHeld||checkoutBusy)return;
+function openToppings(id,trigger,previousKey=null,optionsForPos=null){
+ const locked=optionsForPos?.locked??(()=>checkoutHeld||checkoutBusy);
+ const forDelivery=optionsForPos?false:$('mode').value==='delivery';
+ const basket=optionsForPos?.basket??cart;
+ if(locked())return;
  const dialog=$('topping-dialog'),p=product(id);if(!dialog||!p)return;
  const chosen=new Set(previousKey?unpackLine(previousKey).toppings:[]);
  const compatible=availableToppings(id);
  const options=[...compatible,...[...chosen].filter(sku=>!compatible.some(p=>p.id===sku)).map(sku=>({id:sku,name:(product(sku)?.name??'Topping')+' (ya no disponible para este waffle)',cents:product(sku)?.cents??0,hidden:true}))];
- const quantity=previousKey?(cart.get(previousKey)??1):1;
+ const quantity=previousKey?(basket.get(previousKey)??1):(optionsForPos?.quantity??1);
  const label=$('topping-product'),list=$('topping-options'),total=$('topping-total'),notice=$('topping-notice'),save=$('topping-save');
  label.textContent=productTitle(p);
  list.replaceChildren();notice.textContent='';
@@ -232,21 +235,21 @@ function openToppings(id,trigger,previousKey=null){
  const controls=[];
  const draw=()=>{
   const ids=toppingIds([...chosen]),key=lineKey(id,ids);
-  const afterEdit=adjustCandidate(key,quantity,previousKey);
+  const afterEdit=adjustCandidate(key,quantity,previousKey,basket);
   const invalidSelection=!validModifiers(id,ids),stockConflict=basketAboveAvailability(afterEdit);
-  const deliveryBad=$('mode').value==='delivery'&&[id,...ids].some(sku=>product(sku)?.pickupOnly===true);
+  const deliveryBad=forDelivery&&[id,...ids].some(sku=>product(sku)?.pickupOnly===true);
   for(const [control,item] of controls)control.disabled=!control.checked&&(
-   chosen.size>=maxToppings||productLimit(item)===0||$('mode').value==='delivery'&&item.pickupOnly===true
+   chosen.size>=maxToppings||productLimit(item)===0||forDelivery&&item.pickupOnly===true
   );
   total.textContent=(quantity>1?quantity+' piezas · ':'')+money((p.cents+toppingPrice(ids))*quantity);
   save.disabled=stockConflict||deliveryBad||invalidSelection;
-  save.textContent=previousKey?'Guardar cambios':'Agregar al carrito';
+  save.textContent=previousKey?'Guardar cambios':optionsForPos?'Agregar a la venta':'Agregar al carrito';
   notice.textContent=afterEdit.size>10?'Tu carrito puede tener hasta 10 combinaciones de productos.':deliveryBad?'Retira los toppings que son solo para recoger.':invalidSelection?'Quita los toppings que ya no están disponibles para este waffle.':stockConflict?'No hay suficientes piezas de esta combinación. Ajusta los toppings o la cantidad en el carrito.':chosen.size===maxToppings?'Puedes elegir hasta '+maxToppings+' toppings por waffle.':'';
  };
  for(const item of options){
   const choice=el('label','','topping-choice'),control=el('input'),text=el('span',productTitle(item));
   control.type='checkbox';control.value=item.id;control.checked=chosen.has(item.id);
-  if(item.pickupOnly===true)text.append(el('small','Solo para recoger'));
+  if(!optionsForPos&&item.pickupOnly===true)text.append(el('small','Solo para recoger'));
   if(!item.hidden&&productLimit(item)===0)text.append(el('small','Agotado'));
   controls.push([control,item]);control.addEventListener('change',()=>{if(control.checked)chosen.add(item.id);else chosen.delete(item.id);draw();});
   choice.append(control,text,el('strong','+ '+money(item.cents)));
@@ -254,15 +257,17 @@ function openToppings(id,trigger,previousKey=null){
  }
  draw();
  save.onclick=()=>{
-  if(save.disabled||checkoutHeld||checkoutBusy)return;
-  const key=lineKey(id,toppingIds([...chosen]));
-  swapCart(adjustCandidate(key,quantity,previousKey));
-  dialog.close();render(previousKey?{id:key,action:'edit'}:undefined);
+  if(save.disabled||locked())return;
+  const key=lineKey(id,toppingIds([...chosen])),next=adjustCandidate(key,quantity,previousKey,basket);
+  if(basketAboveAvailability(next)){draw();return;}
+  dialog.close();
+  if(optionsForPos){optionsForPos.apply(next,key);return;}
+  swapCart(next);render(previousKey?{id:key,action:'edit'}:undefined);
   $('cart-announcement').textContent=(previousKey?'Actualizaste ':'Agregaste ')+productTitle(p)+' en tu carrito.';
  };
  dialog.showModal();$('topping-cancel').focus();
 }
-if(isStore){
+{
  const dialog=$('topping-dialog');
  if(dialog){
   $('topping-cancel').addEventListener('click',()=>dialog.close());
@@ -786,10 +791,10 @@ async function startOperators() {
    for(const id of ['stock-list','recipe-lines','movement-list','movement-ingredient','recipe-ingredient','recipe-product'])$(id).replaceChildren();
    for(const id of ['ingredient-name','movement-note','movement-quantity','recipe-quantity'])$(id).value='';
    $('recipe-availability').textContent='';$('recipe-quantity-label').textContent='Cantidad por pieza';inventoryMessage.textContent='';kitchenMessage.textContent='';switchView('pos');
-   $('key').value='';orders=[];selected=null;posCart.clear();posRetry=null;refundAttempts.clear();transferIntents.clear();renderOrders();renderSale();
+   $('key').value='';orders=[];selected=null;if($('topping-dialog')?.open)$('topping-dialog').close();posCart.clear();posRetry=null;refundAttempts.clear();transferIntents.clear();renderOrders();renderSale();
    $('ticket').hidden=true;$('ticket').replaceChildren();$('print-receipt').replaceChildren();$('print-receipt').hidden=true;$('print-status').textContent='';cash.value='';
    posMessage.textContent='';crmMessage.textContent='';
-  }else scheduleTransferMonitor();
+  }else{renderSale();scheduleTransferMonitor();}
  }
  function handle(error,target,epoch=version){
   if(epoch!==version)return;
@@ -928,51 +933,84 @@ async function startOperators() {
    list.append(section);
   }
  }
+ const posLocked=()=>!active||savePending||Boolean(posRetry);
+ const posCustomizable=id=>product(id)?.kind!=='topping'&&Array.isArray(product(id)?.allowedToppings)&&availableToppings(id).length>0;
+ function posUnit(id,toppings){
+  function centsFor(sku){return posRetry?.expectedUnits[sku]??product(sku)?.cents??0;}
+  return [id,...toppings].reduce((sum,sku)=>sum+centsFor(sku),0);
+ }
  function saleTotal(){
-  return [...posCart].reduce((sum,[id,n])=>sum+(posRetry?.expectedUnits[id]??products.find(x=>x.id===id)?.cents??0)*n,0);
+  return [...posCart].reduce((sum,[key,n])=>{const {id,toppings}=unpackLine(key);return sum+posUnit(id,toppings)*n;},0);
+ }
+ function posOnlyModifiers(){
+  return posCart.size>0&&[...posCart.keys()].every(key=>{
+   const p=product(unpackLine(key).id);return p?.kind==='topping'&&p.pickupOnly!==true;
+  });
+ }
+ function selectPosProduct(id,quantity,trigger,previous=null,resetQty=false){
+  if(posLocked())return;
+  if(previous||posCustomizable(id)){
+   openToppings(id,trigger,previous,{basket:posCart,locked:posLocked,quantity,apply(next,key){
+    posCart.clear();for(const entry of next)posCart.set(...entry);
+    if(resetQty)$('pos-qty').value=1;
+    posMessage.textContent=(previous?'Actualizaste ':'Agregaste ')+productTitle(product(id))+'.';
+    renderSale(previous?key:undefined);
+   }});
+  }else if(changePosQty(id,quantity)&&resetQty)$('pos-qty').value=1;
  }
  function renderQuickSale(locked){
-  const quick=$('pos-quick'),sellable=products.filter(p=>!p.hidden),live=new Set(sellable.map(p=>p.id));let changed=false;
+  const quick=$('pos-quick'),sellable=products.filter(p=>!p.hidden&&!p.modifierOnly),live=new Set(sellable.map(p=>p.id));let changed=false;
   for(const id of quickButtons.keys())if(!live.has(id)){quickButtons.delete(id);changed=true;}
   for(const p of sellable){
    let entry=quickButtons.get(p.id);
    if(!entry){
-    const control=button('',()=>changePosQty(p.id,1)),name=el('strong'),meta=el('span');
+    const control=button('',()=>selectPosProduct(p.id,1,control)),name=el('strong'),meta=el('span');
     control.className='quick-product';control.append(name,meta);entry={control,name,meta};quickButtons.set(p.id,entry);changed=true;
    }
-   const qty=posCart.get(p.id)??0,limit=productLimit(p);
+   const qty=[...posCart].reduce((sum,[key,n])=>sum+(unpackLine(key).id===p.id?n:0),0),limit=productLimit(p),custom=posCustomizable(p.id);
    entry.name.textContent=p.name;
-   entry.meta.textContent=money(p.cents)+' · '+(limit===0?'Agotado':qty?qty+' en esta venta':'+ Agregar');
-   entry.control.setAttribute('aria-label','Agregar una pieza de '+p.name);
+   entry.meta.textContent=money(p.cents)+' · '+(limit===0?'Agotado':qty?qty+' en esta venta':custom?'Elegir toppings':'+ Agregar');
+   entry.control.setAttribute('aria-label',custom?'Elegir toppings para '+p.name:'Agregar una pieza de '+p.name);
+   if(custom)entry.control.setAttribute('aria-haspopup','dialog');else entry.control.removeAttribute('aria-haspopup');
    entry.control.disabled=locked||qty>=limit;
   }
   if(changed)quick.replaceChildren(...sellable.map(p=>quickButtons.get(p.id).control));
  }
- function renderSale(){
-  const lines=$('pos-lines'),total=saleTotal(),received=posRetry?.cash??cents(cash.value),locked=savePending||!!posRetry;lines.replaceChildren();
-  renderQuickSale(locked);
+ function renderSale(focusKey){
+  const lines=$('pos-lines'),total=saleTotal(),received=posRetry?.cash??cents(cash.value),locked=posLocked();lines.replaceChildren();
+  renderQuickSale(locked);let focusEdit;
   if(!posCart.size)lines.append(el('p','Agrega productos a la venta.'));
-  for(const [id,qty] of posCart){
-   const p=products.find(x=>x.id===id);if(!p)continue;
-   const r=row(p.name+' × '+qty,money((posRetry?.expectedUnits[id]??p.cents)*qty)),group=el('div','','sale-qty');
-   const plus=button('+',()=>changePosQty(id,1)),minus=button('−',()=>changePosQty(id,-1));
-   plus.setAttribute('aria-label','Aumentar '+p.name);minus.setAttribute('aria-label','Reducir '+p.name);
-   plus.disabled=locked||qty>=productLimit(p);minus.disabled=locked;
+  for(const [key,qty] of posCart){
+   const {id,toppings}=unpackLine(key),p=product(id);if(!p)continue;
+   const r=row(p.name+' × '+qty,money(posUnit(id,toppings)*qty)),group=el('div','','sale-qty');
+   const modifierText=toppings.map(sku=>product(sku)?.name??'topping no disponible').join(', '),suffix=modifierText?' con '+modifierText:'';
+   if(toppings.length)r.children[0].append(el('small',modifierText,'cart-modifiers'));
+   if(posCustomizable(id)||toppings.length){
+    const edit=button('Editar toppings',()=>selectPosProduct(id,qty,edit,key));edit.setAttribute('aria-label','Editar toppings de '+p.name+suffix);edit.setAttribute('aria-haspopup','dialog');
+    edit.className='text-action cart-edit';edit.disabled=locked;r.children[0].append(edit);
+    if(key===focusKey)focusEdit=edit;
+   }
+   const plus=button('+',()=>changePosQty(key,1)),minus=button('−',()=>changePosQty(key,-1));
+   plus.setAttribute('aria-label','Aumentar '+p.name+suffix);minus.setAttribute('aria-label','Reducir '+p.name+suffix);
+   plus.disabled=locked||basketAboveAvailability(adjustCandidate(key,1,null,posCart));minus.disabled=locked;
    group.append(minus,plus);r.append(group);lines.append(r);
   }
+  focusEdit?.focus({preventScroll:true});
   $('pos-total').replaceChildren(row('Total',money(total)),...(received!==null&&received>=total&&total>0?[row('Cambio estimado',money(received-total))]:[]));
-  save.disabled=savePending||(!posRetry&&(!posCart.size||received===null||received<total||received>10000000||basketAboveAvailability(posCart)));
+  const onlyExtras=posOnlyModifiers(),warning='Agrega al menos un waffle para vender esos toppings.';
+  if(onlyExtras)posMessage.textContent=warning;else if(posMessage.textContent===warning)posMessage.textContent='';
+  save.disabled=!active||savePending||(!posRetry&&(!posCart.size||onlyExtras||received===null||received<total||received>10000000||basketAboveAvailability(posCart)));
   save.textContent=savePending?'Guardando venta…':posRetry?'Reintentar la misma venta':'Registrar venta';
   for(const id of ['pos-item','pos-qty','cash','add-pos'])$(id).disabled=locked;
   $('add-pos').disabled=locked||!$('pos-item').value;
  }
- function changePosQty(id,delta){
-  if(savePending||posRetry)return false;
-  const sku=products.find(p=>p.id===id),quantity=(posCart.get(id)??0)+delta;
-  if(!sku||!Number.isSafeInteger(delta)||delta===0||delta>0&&quantity>productLimit(sku)){
-   posMessage.textContent='Cantidad no disponible para este producto.';return false;
+ function changePosQty(key,delta){
+  if(posLocked())return false;
+  const sku=product(unpackLine(key).id),next=adjustCandidate(key,delta,null,posCart);
+  if(!sku||!Number.isSafeInteger(delta)||delta===0||delta>0&&basketAboveAvailability(next)){
+   posMessage.textContent='Cantidad no disponible para este producto o sus toppings.';return false;
   }
-  if(quantity<1)posCart.delete(id);else posCart.set(id,quantity);
+  posCart.clear();for(const entry of next)posCart.set(...entry);
   posMessage.textContent='';renderSale();return true;
  }
  function shownOrders(){
@@ -1445,14 +1483,14 @@ async function startOperators() {
  $('add-pos').addEventListener('click',()=>{
   const n=Number($('pos-qty').value);
   if(!Number.isSafeInteger(n)||n<1){posMessage.textContent='Selecciona una cantidad de al menos una pieza.';return;}
-  if(changePosQty($('pos-item').value,n))$('pos-qty').value=1;
+  selectPosProduct($('pos-item').value,n,$('add-pos'),null,true);
  });
  $('pos-item').addEventListener('input',renderSale);
  cash.addEventListener('input',renderSale);
  cashier.addEventListener('submit',async e=>{
   e.preventDefault();if(!active||save.disabled)return;const epoch=version,received=cents(cash.value);
-  const items=[...posCart].map(([id,quantity])=>({id,quantity}));
-  posRetry??={requestId:crypto.randomUUID(),items,cash:received,expectedUnits:expectedUnits(items)};savePending=true;renderSale();
+  const saleItems=items(posCart);
+  posRetry??={requestId:crypto.randomUUID(),items:saleItems,cash:received,expectedUnits:expectedUnits(saleItems)};savePending=true;renderSale();
   try {
    const order=await api('/api/operators/sales',{body:posRetry});
    if(epoch!==version)return;
