@@ -258,16 +258,16 @@ test('Caja: el operador puede pausar la web y ver el efectivo registrado',async(
   if(path==='/api/operators/session')return {authenticated:true};
   if(path==='/api/operators/orders')return {orders:[]};
   if(path==='/api/operators/cash-summary')return {sales:2,totalCents:19000};
-  if(path==='/api/operators/shop'){if(options?.method==='POST')open=JSON.parse(options.body).ordersOpen;return {ordersOpen:open};}
+  if(path==='/api/operators/shop'){if(options?.method==='POST')open=JSON.parse(options.body).ordersOpen;return {ordersOpen:open,channels:['web','instagram']};}
   throw Error('Solicitud inesperada');
  },{window:{confirm(note){assert.match(note,/Los pedidos que ya entraron/);confirmed++;return mayPause;}}});
- assert.equal(page.get('shop-toggle').textContent,'Pausar pedidos web y WhatsApp');
+ assert.equal(page.get('shop-toggle').textContent,'Pausar pedidos en web e Instagram');
  assert.match(page.get('cash-today').textContent,/190\.00.*2 ventas/);
  await page.get('shop-toggle').fire('click');
  assert.equal(open,true);assert.equal(confirmed,1);
  mayPause=true;await page.get('shop-toggle').fire('click');
  assert.equal(open,false);
- assert.equal(page.get('shop-toggle').textContent,'Reanudar pedidos web y WhatsApp');
+ assert.equal(page.get('shop-toggle').textContent,'Reanudar pedidos en web e Instagram');
  assert.match(page.get('shop-status').textContent,/Los anteriores se siguen atendiendo/);
  await page.get('shop-toggle').fire('click');
  assert.equal(open,true);assert.equal(confirmed,2);
@@ -932,6 +932,7 @@ test('la alerta de la comandera sigue visible en Cocina, Menú e Inventario; con
  await turn();
  assert.equal(page.get('print-monitor').hidden,false);
  assert.match(page.get('print-monitor-title').textContent,/sin conexión/);
+ assert.equal(page.get('print-monitor-help').hidden,false);
  assert.match(page.get('print-monitor-detail').textContent,/2 comandas pendientes.*1 comanda requiere revisión/);
  await page.get('view-kitchen').fire('click');await turn();
  assert.match(page.get('print-monitor-title').textContent,/sin conexión/);
@@ -947,8 +948,8 @@ test('la alerta de la comandera sigue visible en Cocina, Menú e Inventario; con
  assert.equal(page.get('crm').hidden,false);
  assert.equal(page.get('crm-source').value,'');
  monitor={connection:'connected',pending:0,review:0};
- const tick=[...timers].find(([,timer])=>timer.ms===5000);assert.ok(tick);
- timers.delete(tick[0]);await tick[1].fn();await turn();
+ await page.get('print-monitor-check').fire('click');await turn();
  assert.match(page.get('print-monitor-title').textContent,/activo/);
  assert.equal(page.get('print-monitor-orders').hidden,true);
+ assert.equal(page.get('print-monitor-help').hidden,true);
 });

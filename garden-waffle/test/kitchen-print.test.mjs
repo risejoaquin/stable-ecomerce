@@ -165,3 +165,18 @@ test('operador distingue offline, cola Windows averiada, pendiente, recuperació
  assert.equal((await h.manual(o)).status,200);
  assert.deepEqual(await read(),{connection:'connected',state:null,pending:0,review:0});
 });
+
+test('el interruptor informa solo los canales configurados sin anunciar WhatsApp',async t=>{
+ const db=openStore(':memory:');
+ const app=makeServer({db,site:origin,operatorKey:'qa-key-only-for-this-fixture',instagramOrderQA:true,
+  zernio:{accountId:'ig_test',allowedConversation:'conv_test',apiKey:'fixture',secret:'a'.repeat(24)}});
+ await new Promise(ok=>app.listen(0,'127.0.0.1',ok));
+ t.after(async()=>{await new Promise(ok=>app.close(ok));db.close();});
+ const url='http://127.0.0.1:'+app.address().port;
+ const login=await fetch(url+'/api/operators/login',{method:'POST',headers:{origin,'Content-Type':'application/json'},body:JSON.stringify({key:'qa-key-only-for-this-fixture'})});
+ assert.equal(login.status,200);
+ const headers={origin,cookie:login.headers.get('set-cookie').split(';')[0],'Content-Type':'application/json'};
+ assert.deepEqual(await (await fetch(url+'/api/operators/shop',{headers})).json(),{ordersOpen:true,channels:['web','instagram']});
+ assert.deepEqual(await (await fetch(url+'/api/operators/shop',{method:'POST',headers,body:'{"ordersOpen":false}'})).json(),{ordersOpen:false,channels:['web','instagram']});
+ assert.equal(db.ordersOpen(),false);
+});

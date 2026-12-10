@@ -276,3 +276,8 @@ body[data-page="pos"] .site-footer{padding-top:1.25rem;padding-bottom:1.25rem}
 .print-monitor p{max-width:72ch;margin:.22rem 0 0;color:inherit;font-size:.88rem}
 .print-monitor .outline{margin-left:0}
 .print-monitor[data-state="connected"]{background:#eef5e9;border-color:#6c8b60;color:#26472c}
+
+.print-monitor-actions{display:flex;flex-wrap:wrap;gap:.4rem}
+.print-monitor-help{flex-basis:100%;border-top:1px solid currentColor;padding-top:.55rem}
+.print-monitor-help summary{cursor:pointer;min-height:44px;display:list-item;padding:.55rem 0}
+.print-monitor-help code{display:inline-block;overflow-wrap:anywhere;font-size:.82rem}

@@ -43,10 +43,19 @@
 <button class="btn" id="sign-in" disabled>Entrar a caja</button></form>
 <p id="auth-message" class="message" role="status">Comprobando la sesión…</p>
 <div id="operator-panel" hidden>
-  <div class="ops-toolbar"><div class="shop-availability"><span id="shop-status" role="status">Consultando pedidos web…</span><button id="shop-toggle" type="button" class="outline" hidden>Pausar pedidos web</button></div><button id="stock-alert" type="button" class="stock-alert" aria-live="polite" hidden></button><button id="sign-out" type="button" class="text-action">Cerrar sesión</button></div>
+  <div class="ops-toolbar"><div class="shop-availability"><span id="shop-status" role="status">Consultando canales de pedidos…</span><button id="shop-toggle" type="button" class="outline" hidden>Pausar pedidos web</button></div><button id="stock-alert" type="button" class="stock-alert" aria-live="polite" hidden></button><button id="sign-out" type="button" class="text-action">Cerrar sesión</button></div>
   <aside id="print-monitor" class="print-monitor" aria-label="Estado de la comandera" hidden>
     <div id="print-monitor-copy" role="status" aria-live="polite"><strong id="print-monitor-title"></strong><p id="print-monitor-detail"></p></div>
-    <button id="print-monitor-orders" class="outline" type="button" hidden>Ver pedidos</button>
+    <div class="print-monitor-actions">
+      <button id="print-monitor-check" class="outline" type="button">Comprobar conexión</button>
+      <button id="print-monitor-orders" class="outline" type="button" hidden>Ver pedidos</button>
+    </div>
+    <details id="print-monitor-help" class="print-monitor-help" hidden>
+      <summary>Cómo reconectar en Windows</summary>
+      <p>Si el conector dejó de correr, abre PowerShell en la PC conectada a la POS-58 y ejecuta:</p>
+      <code>Start-ScheduledTask -TaskName 'Garden Waffles - Comandera'</code>
+      <p>Si ya está en ejecución, revisa internet, el cable USB y la cola de la POS-58. No abras otro conector. Después, pulsa «Comprobar conexión».</p>
+    </details>
   </aside>
   <div class="ops-transfer-monitor" aria-label="Avisos de transferencias">
     <p id="transfer-monitor-status" role="status" aria-atomic="true">Consultando transferencias…</p>
