@@ -1,0 +1,235 @@
+<!doctype html><html lang="es-MX"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Garden Waffles · Menú y pedidos</title><meta name="robots" content="noindex, nofollow"><link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48"><link rel="apple-touch-icon" href="/brand/apple-touch-icon.png"><link rel="icon" href="/brand/favicon.svg" type="image/svg+xml" sizes="any"><link rel="stylesheet" href="/style.css"><script type="module" src="/app.mjs"></script></head>
+<body data-page="store" id="inicio">
+<header><nav><a href="#menu">Menú</a></nav><a class="logo" href="/">Garden Waffles<small>EL SABOR CASERO</small></a><a id="cart-link" href="#carrito">Carrito <span id="count">0</span><span id="cart-link-total" hidden></span></a></header>
+<main>
+<section class="hero storefront"><div class="hero-copy"><div class="eyebrow">HECHOS PARA EL ANTOJO</div><h1>Un waffle,<br>tu antojo,<br><em>tu momento.</em></h1><p>Conoce nuestro menú de waffles dulces y salados y elige tu favorito.</p><a class="btn" href="#menu">Ver el menú</a></div><div class="hero-brand"><img class="hero-brand-mark" src="/brand/garden-waffles.png" width="371" height="378" alt="Garden Waffles · El sabor casero" fetchpriority="high"></div></section>
+<section id="menu" class="section storefront"><div class="eyebrow">ELIGE TU FAVORITO</div><h2>Todos los waffles</h2><p class="menu-photo-note">Fotos ilustrativas. La presentación real puede variar.</p><p id="menu-status" class="message" role="status" hidden></p><button type="button" id="menu-retry" class="btn outline" hidden>Reintentar menú</button><article id="promocion" class="card public-promo" aria-labelledby="promo-title" hidden>
+ <div><p class="eyebrow">PROMOCIÓN · 1 DISPONIBLE EN TOTAL</p>
+ <h3 id="promo-title">Waffle de plátano con chocolate</h3>
+ <p>Con topping de chocolate incluido. Solo para recoger.</p>
+ <strong id="promo-price"></strong></div>
+ <form id="promo-form"><label>Tu nombre<input id="promo-name" required maxlength="80" autocomplete="given-name"></label>
+ <button class="btn" id="promo-checkout" type="submit">Pagar promoción con Stripe</button></form>
+ <p id="promo-message" class="message" role="status" hidden></p>
+</article><div id="products" class="cards"></div></section>
+<section id="recoger" class="section storefront" aria-labelledby="pickup-title">
+<div class="pickup-card"><div class="eyebrow">PUNTO DE RECOGIDA</div><h2 id="pickup-title">Recoge en Empalme</h2>
+<p class="pickup-note">Consulta la ubicación y abre Google Maps para ver cómo llegar.</p>
+<address id="pickup-address" hidden></address><p id="pickup-unavailable" hidden>La dirección de recogida aún no está disponible.</p>
+<iframe id="pickup-map" class="pickup-map" title="Mapa del punto de recogida de Garden Waffle" width="600" height="320" loading="lazy" referrerpolicy="strict-origin-when-cross-origin" hidden></iframe>
+<a id="pickup-directions" class="btn" target="_blank" rel="noopener noreferrer" hidden>Cómo llegar en Google Maps</a>
+</div></section>
+<section id="seguimiento" class="section storefront" aria-labelledby="tracking-title" hidden>
+<div class="tracking-card"><div class="eyebrow">SEGUIMIENTO</div><h2 id="tracking-title">Estado del pedido</h2>
+<p id="tracking-folio" class="tracking-folio"></p>
+<div id="tracking-steps" aria-label="Etapas del pedido"></div>
+<p id="tracking-state" class="tracking-state" role="status"></p>
+<div class="tracking-actions"><button id="tracking-refresh" class="outline" type="button">Actualizar estado</button>
+<a id="tracking-directions" class="outline" href="#recoger" hidden>Ver punto de recogida</a></div></div>
+</section>
+<dialog id="topping-dialog" class="topping-dialog" aria-labelledby="topping-product" aria-describedby="topping-help">
+ <div class="topping-head"><div><p class="eyebrow">ARMA TU WAFFLE</p><h2 id="topping-product"></h2></div><button type="button" class="outline" id="topping-cancel">Cerrar</button></div>
+ <p id="topping-help">Agrega hasta cinco toppings por waffle o pídelo tal como viene.</p>
+ <fieldset class="topping-fieldset"><legend>Toppings opcionales</legend><div id="topping-options"></div></fieldset>
+ <p id="topping-notice" class="message" role="status"></p>
+ <div class="topping-footer"><p>Total <strong id="topping-total" aria-live="polite"></strong></p><button type="button" class="btn" id="topping-save">Agregar al carrito</button></div>
+</dialog>
+<p id="cart-announcement" class="visually-hidden" role="status" aria-atomic="true"></p>
+<section id="carrito" class="section checkout storefront"><div><div class="eyebrow">TU PEDIDO</div><h2>Tu carrito</h2><div id="lines"></div></div><form id="order"><h3>Termina tu pedido</h3><label>Modalidad<select id="mode"><option value="pickup">Recoger</option><option value="delivery">Entrega a domicilio</option></select></label><p id="pickup-checkout" class="pickup-inline" hidden><a href="#recoger">Ver punto de recogida</a></p><label>Tu nombre<input id="customer" maxlength="80" required autocomplete="off"></label><label id="address-label" hidden>Dirección de entrega<input id="address" maxlength="170" autocomplete="off"></label><label id="payment-choice" hidden>Método de pago<select id="payment-method"><option value="stripe">Tarjeta en Stripe</option><option value="cash">Efectivo al recibir</option></select></label><div id="totals"></div><p id="shop-paused" class="message" role="status" hidden>La cocina pausó nuevos pedidos web. Tu carrito se conserva.</p><p id="stripe-mode-banner" class="pickup-inline">Los cobros reales aún no están habilitados. Usa datos ficticios.</p><button class="btn" id="checkout">Continuar con Stripe</button><p id="web-message" class="message" role="status"></p></form></section>
+<section id="caja" class="section operator" aria-labelledby="ops-title">
+<div class="eyebrow">OPERACIÓN</div><h1 id="ops-title">Caja y pedidos</h1>
+<form id="operator-login" class="ops-login" method="post" action="/api/operators/login"><h2>Acceso de operador</h2><p>Inicia sesión para registrar ventas y consultar pedidos.</p>
+<label>Llave de operador<input type="password" id="key" required maxlength="300" autocomplete="current-password"></label>
+<button class="btn" id="sign-in" disabled>Entrar a caja</button></form>
+<p id="auth-message" class="message" role="status">Comprobando la sesión…</p>
+<div id="operator-panel" hidden>
+  <div class="ops-toolbar"><div class="shop-availability"><span id="shop-status" role="status">Consultando canales de pedidos…</span><button id="shop-toggle" type="button" class="outline" hidden>Pausar pedidos web</button></div><button id="stock-alert" type="button" class="stock-alert" aria-live="polite" hidden></button><button id="sign-out" type="button" class="text-action">Cerrar sesión</button></div>
+  <aside id="print-monitor" class="print-monitor" aria-label="Estado de la comandera" hidden>
+    <div id="print-monitor-copy" role="status" aria-live="polite"><strong id="print-monitor-title"></strong><p id="print-monitor-detail"></p></div>
+    <div class="print-monitor-actions">
+      <a id="print-monitor-reconnect" class="btn" href="gardenwaffles-print://reconectar" hidden>Reconectar en Windows</a>
+      <button id="print-monitor-check" class="outline" type="button">Comprobar conexión</button>
+      <button id="print-monitor-orders" class="outline" type="button" hidden>Ver pedidos</button>
+    </div>
+    <p id="print-monitor-check-note" class="print-check-note" role="status" aria-live="polite" hidden></p>
+    <details id="print-monitor-help" class="print-monitor-help" hidden>
+      <summary>Cómo reconectar en Windows</summary>
+      <p>En la PC de la POS-58, <a href="/api/operators/printing/instalar-reconexion">descarga el acceso de reconexión</a> e instálalo una sola vez. No pide el token de nuevo.</p>
+      <p>Si prefieres iniciarlo manualmente, abre PowerShell en esa PC y ejecuta:</p>
+      <code>Start-ScheduledTask -TaskName 'Garden Waffles - Comandera'</code>
+      <p>Si ya está en ejecución, revisa internet, el cable USB y la cola de la POS-58. No abras otro conector. Después, pulsa «Comprobar conexión».</p>
+    </details>
+  </aside>
+  <div class="ops-transfer-monitor" aria-label="Avisos de transferencias">
+    <p id="transfer-monitor-status" role="status" aria-atomic="true">Consultando transferencias…</p>
+    <button id="transfer-monitor-open" class="stock-alert" type="button" hidden>Revisar transferencia</button>
+    <button id="transfer-monitor-sound" class="outline" type="button" aria-pressed="false">Activar sonido</button>
+  </div>
+  <nav class="ops-nav" aria-label="Vistas de operación">
+    <button type="button" class="outline" id="view-pos" aria-controls="panel-pos" aria-pressed="true">Caja</button>
+    <button type="button" class="outline" id="view-crm" aria-controls="crm" aria-pressed="false">Pedidos</button>
+    <button type="button" class="outline" id="view-kitchen" aria-controls="kitchen" aria-pressed="false">Cocina</button>
+    <button type="button" class="outline" id="view-menu" aria-controls="operator-menu" aria-pressed="false">Menú</button>
+    <button type="button" class="outline" id="view-inventory" aria-controls="inventory" aria-pressed="false">Inventario</button>
+    <button type="button" class="outline" id="view-cash-register" aria-controls="cash-register" aria-pressed="false" hidden>Corte de caja</button>
+  </nav>
+  <div class="checkout ops-workspace">
+    <section id="operator-menu" class="ops-card" aria-labelledby="operator-menu-title" hidden>
+      <h2 id="operator-menu-title">Menú de venta</h2>
+      <p class="ops-hint">Cambia el precio o la disponibilidad para pedidos nuevos.</p>
+      <div class="menu-actions"><button id="operator-menu-add" type="button" class="btn" aria-expanded="false" aria-controls="operator-menu-new">Agregar producto</button>
+      <button id="operator-menu-refresh" type="button" class="outline">Actualizar</button></div>
+      <p id="operator-menu-message" class="message" role="status"></p>
+      <div id="operator-menu-new" hidden></div><div id="operator-menu-list"></div>
+    </section>
+    <div id="panel-pos">
+      <form id="cashier"><h2>Venta de mostrador</h2><p id="cash-today" class="ops-hint" role="status" hidden></p>
+      <div id="pos-quick" class="quick-grid" aria-label="Agregar productos a la venta"></div>
+      <details class="pos-manual"><summary>Capturar varias piezas</summary><div class="cash-pick"><label>Producto<select id="pos-item"></select></label><label>Cantidad<input type="number" id="pos-qty" min="1" max="10" value="1" required></label>
+      <button id="add-pos" type="button" class="outline">Agregar</button></div></details>
+      <div id="pos-lines" aria-label="Productos de la venta"></div>
+      <div id="pos-total"></div>
+      <label>Efectivo recibido (MXN)<input type="number" inputmode="decimal" id="cash" step=".01" min="0" max="100000" required></label>
+      <button class="btn" id="save-sale" disabled>Registrar venta</button><p id="pos-message" class="message" role="status"></p></form>
+      <section class="operator-print ops-card" aria-labelledby="print-title">
+        <h3 id="print-title">Comandera térmica</h3>
+        <p id="printer-connection" class="ops-hint" role="status">Consultando la impresión automática…</p>
+        <p id="receipt-queue-status" class="ops-hint" role="status" hidden></p>
+        <p>El ticket de calibración comprueba el ancho del papel sin registrar una venta.</p>
+        <button id="print-calibration" type="button" class="outline">Calibrar POS-58</button>
+        <details><summary>Configuración del diálogo de impresión</summary>
+          <p>Selecciona la POS-58, papel de 58 mm, escala 100 %, márgenes Ninguno y desactiva Encabezados y pies de página. El contenido usa un ancho conservador de 42 mm.</p>
+        </details>
+        <p id="print-status" class="message" role="status"></p>
+        <div id="ticket" hidden></div>
+      </section>
+    </div>
+    <section id="cash-register" class="ops-card cash-register" aria-labelledby="cash-register-title" hidden>
+      <div class="register-header">
+        <div><div class="eyebrow">EFECTIVO DEL MOSTRADOR</div><h2 id="cash-register-title">Corte de caja</h2></div>
+        <button type="button" id="cash-register-refresh" class="outline">Actualizar corte</button>
+      </div>
+      <p class="ops-hint">El turno suma solo ventas en efectivo de caja. No incluye Stripe ni pedidos de Instagram. Horario de Sonora.</p>
+      <p id="cash-register-message" class="message" role="status"></p>
+      <div id="cash-register-content" hidden>
+        <form id="cash-open-form" class="register-form" method="post" action="/api/operators/cash-register/open" hidden>
+          <h3>Abrir turno</h3><p class="ops-hint">Anota el efectivo inicial. Registra 0 si la caja está vacía. El turno solo incluirá las ventas a partir de la apertura.</p>
+          <label>Fondo inicial (MXN)<input id="cash-opening" type="number" min="0" max="10000000" step=".01" inputmode="decimal" required></label>
+          <button id="cash-open-submit" class="btn" type="submit" disabled>Abrir turno</button>
+        </form>
+        <div id="cash-active" hidden>
+          <h3>Turno abierto</h3><p id="cash-opened-at" class="ops-hint"></p>
+          <dl id="cash-active-metrics" class="register-metrics" aria-label="Efectivo del turno"></dl>
+          <form id="cash-close-form" class="register-form" method="post" action="/api/operators/cash-register/close">
+            <h3>Contar y cerrar</h3>
+            <div class="register-amounts">
+              <label>Efectivo contado (MXN)<input id="cash-counted" type="number" min="0" max="10000000" step=".01" inputmode="decimal" required aria-describedby="cash-close-hint"></label>
+              <div><span class="register-preview-label">Diferencia estimada</span><output id="cash-difference" for="cash-counted" aria-live="polite">Sin conteo</output></div>
+            </div>
+            <p id="cash-close-hint" class="ops-hint">La diferencia es lo contado menos lo esperado. Verifica el efectivo antes de cerrar el turno.</p>
+            <label>Nota del corte<input id="cash-close-note" maxlength="160" placeholder="Ej. motivo de un faltante o sobrante"></label>
+            <button id="cash-close-submit" class="btn" type="submit" disabled>Guardar corte y cerrar turno</button>
+          </form>
+        </div>
+        <section class="register-history" aria-labelledby="cash-history-title">
+          <h3 id="cash-history-title">Cierres anteriores</h3>
+          <ul id="cash-register-history" class="register-history-list"></ul>
+        </section>
+      </div>
+    </section>
+    <section id="crm" class="ops-card" aria-labelledby="crm-title" hidden><div class="eyebrow">CRM BÁSICO</div><h2 id="crm-title">Pedidos recientes</h2>
+      <div class="crm-filters">
+      <label>Buscar por folio o cliente<input id="crm-search" type="search" maxlength="80" autocomplete="off"></label>
+      <label>Canal<select id="crm-source"><option value="">Todos</option><option value="pos">Caja</option><option value="web">Web</option><option value="instagram">Instagram</option><option value="whatsapp">WhatsApp</option></select></label>
+      <label>Pago<select id="crm-pay"><option value="">Todos</option><option value="paid">Pagado</option><option value="unpaid">No pagado</option><option value="processing">Procesando</option><option value="failed">Fallido</option><option value="expired">Vencido</option><option value="cash">Efectivo</option><option value="cash_due">Efectivo por cobrar</option><option value="cash_received">Efectivo recibido</option><option value="refunded">Reembolsado</option></select></label>
+      <label>Etapa<select id="crm-stage"><option value="">Todas</option><option value="awaiting_payment">Espera pago</option><option value="received">Recibido</option><option value="preparing">Preparando</option><option value="ready_pickup">Listo para recoger</option><option value="out_for_delivery">En reparto</option><option value="completed">Completado</option></select></label>
+      </div>
+      <button id="recent" type="button" class="outline">Actualizar pedidos</button><p id="crm-message" class="message" role="status"></p>
+      <div id="orders"></div>
+    </section>
+    <section id="kitchen" class="ops-card" aria-labelledby="kitchen-title" hidden>
+      <div class="eyebrow">OPERACIÓN</div><h2 id="kitchen-title">Pedidos pagados</h2>
+      <p>Pedidos pagados o de caja. Comprueba los pedidos retenidos antes de iniciar su preparación.</p>
+      <button type="button" class="outline" id="kitchen-refresh">Actualizar cocina</button>
+      <p class="ops-hint">Aquí solo aparecen pedidos pagados que aún requieren atención. Los pendientes de pago se consultan en Pedidos. La lista se actualiza al dejar Cocina abierta; para sacar papel, pulsa Imprimir comanda.</p>
+      <p class="ops-hint kitchen-sync" id="kitchen-sync">Sin actualización confirmada.</p>
+      <p id="kitchen-message" class="message" role="status"></p><div id="kitchen-list"></div>
+    </section>
+    <section id="inventory" class="ops-card" aria-labelledby="inventory-title" hidden>
+      <div class="eyebrow">EXISTENCIAS</div><h2 id="inventory-title">Inventario y recetas</h2>
+      <p>Comprueba las existencias, registra movimientos y define qué insumos consume una pieza.</p>
+      <button type="button" class="outline" id="inventory-refresh">Actualizar inventario</button>
+      <p id="inventory-message" class="message" role="status"></p>
+      <div id="inventory-content" hidden>
+        <section aria-labelledby="stock-title">
+          <h3 id="stock-title">Insumos y existencias</h3><ul id="stock-list" class="inventory-list"></ul>
+          <details class="ops-fold"><summary>Configurar alerta de stock bajo</summary>
+            <form id="minimum-form"><label>Insumo<select id="minimum-ingredient" required></select></label>
+              <label id="minimum-label">Cantidad mínima<input id="minimum-quantity" type="number" inputmode="numeric" min="0" max="1000000000" step="1" aria-describedby="minimum-help"></label>
+              <p id="minimum-help" class="ops-hint">Se avisa al llegar al mínimo. Déjalo vacío para quitar el aviso. No cambia las porciones disponibles.</p>
+              <button id="minimum-save" type="submit" class="btn">Guardar mínimo</button>
+            </form>
+          </details>
+        </section>
+        <details class="ops-fold"><summary>Dar de alta un insumo</summary>
+          <form id="ingredient-form">
+            <label>Nombre del insumo<input id="ingredient-name" maxlength="70" required></label>
+            <label>Unidad base<select id="ingredient-unit"><option value="g">Gramos (g)</option><option value="ml">Mililitros (ml)</option><option value="pz">Piezas (pz)</option></select></label>
+            <button id="ingredient-save" class="btn">Guardar insumo</button>
+          </form>
+        </details>
+        <details class="ops-fold"><summary>Registrar entrada o ajuste</summary>
+          <form id="movement-form">
+            <label>Insumo<select id="movement-ingredient" required></select></label>
+            <label>Movimiento<select id="movement-kind"><option value="receipt">Entrada de insumos</option><option value="adjustment">Ajuste de inventario</option></select></label>
+            <label id="movement-quantity-label">Cantidad en unidad base<input id="movement-quantity" type="number" step="1" required aria-describedby="movement-hint"></label>
+            <p id="movement-hint" class="ops-hint">Usa unidades enteras. Ejemplo: 1 kg se registra como 1000 g.</p>
+            <label>Motivo<input id="movement-note" maxlength="140" placeholder="Ej. Compra, merma o corrección"></label>
+            <button id="movement-save" class="btn">Guardar movimiento</button>
+          </form>
+        </details>
+        <details class="ops-fold" id="inventory-recipes"><summary>Recetas por producto</summary>
+          <p class="ops-hint recipe-intro">Una receta indica lo que usa una pieza. Aquí no se agregan ni descuentan existencias.</p>
+          <form id="recipe-form">
+            <label>Producto<select id="recipe-product" required></select></label>
+            <p id="recipe-availability" class="ops-hint"></p>
+            <button id="recipe-suggest" type="button" class="text-action" hidden>Cargar receta sugerida</button>
+            <div class="recipe-editor">
+              <label>Insumo<select id="recipe-ingredient"></select></label>
+              <label><span id="recipe-quantity-label">Cantidad por pieza</span><input id="recipe-quantity" type="number" step="1" min="1" max="1000000"></label>
+              <button type="button" class="outline" id="recipe-add">Agregar o actualizar</button>
+            </div>
+            <ul id="recipe-lines" class="inventory-list" aria-label="Ingredientes por pieza"></ul>
+            <button id="recipe-save" class="btn">Guardar receta</button>
+          </form>
+        </details>
+        <details class="ops-fold"><summary>Historial de movimientos</summary><ul id="movement-list" class="inventory-list"></ul></details>
+      </div>
+    </section>
+  </div>
+</div>
+</section>
+</main><dialog id="order-detail" class="order-detail" aria-labelledby="order-detail-title" hidden></dialog><footer class="site-footer" id="pie-de-pagina">
+ <div class="footer-inner">
+  <div class="footer-grid">
+   <div class="footer-brand">
+    <a href="/" class="footer-brand-link" aria-label="Inicio de Garden Waffles"><img src="/brand/favicon.svg" width="40" height="40" alt="" loading="lazy"><strong>Garden Waffles</strong></a>
+    <p>Waffles dulces y salados hechos en Empalme, Sonora.</p>
+   </div>
+   <div class="storefront footer-links">
+    <h2>Haz tu pedido</h2>
+    <ul><li><a href="#menu">Ver el menú</a></li><li><a href="#carrito">Ir al carrito</a></li><li><a href="/informacion#pedidos">Envío, recogida y pagos</a></li></ul>
+   </div>
+   <div class="storefront footer-links">
+    <h2>Encuéntranos</h2>
+    <address id="footer-address" hidden></address>
+    <ul><li><a href="#recoger">Ver ubicación y mapa</a></li><li><a id="footer-directions" target="_blank" rel="noopener noreferrer" hidden>Cómo llegar con Google Maps</a></li></ul>
+   </div>
+   <div class="storefront footer-links">
+    <h2>Contacto y ayuda</h2>
+    <ul><li><a href="https://www.instagram.com/garden_waffles/" target="_blank" rel="noopener noreferrer">Instagram @garden_waffles</a></li><li><a href="/informacion#ayuda">Ayuda con mi pedido</a></li><li><a href="/informacion#privacidad">Privacidad de tu pedido</a></li></ul>
+   </div>
+  </div>
+  <div class="footer-bottom"><small>© Garden Waffles</small><a class="storefront" href="#inicio">Volver arriba <span aria-hidden="true">↑</span></a></div>
+ </div>
+</footer><div id="print-receipt" hidden></div></body></html>
