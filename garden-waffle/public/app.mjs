@@ -11,7 +11,7 @@ async function api(path,{body}={}){
 const cart=new Map(),catalogAdd=new Map(),b=$('checkout'),msg=$('web-message');
 const isStore=document.body.dataset.page==='store',cartStorage='gw-cart-v1';
 let checkoutFolio=null,checkoutIntent=null,checkoutBusy=false,checkoutHeld=false;
-let products=[],stripe=false,webCash=false,deliveryFee=4000,ordersOpen=true,pickupAddress='',cartNeedsRefresh=false;
+let products=[],stripe=false,stripeMode='test',privateStripeTrial=false,webCash=false,deliveryFee=4000,ordersOpen=true,pickupAddress='',cartNeedsRefresh=false;
 let trackingFolio=null,trackingEpoch=0;
 const validFolio=value=>typeof value==='string'&&/^[a-f0-9-]{36}$/i.test(value);
 const fulfillmentLabels={awaiting_payment:'En espera de pago',received:'Recibido',preparing:'En preparación',ready_pickup:'Listo para recoger',out_for_delivery:'En reparto',completed:'Completado'};
@@ -77,14 +77,17 @@ function trackingUpdate(order){
   if(index===progress)li.setAttribute('aria-current','step');list.append(li);
  }
  $('tracking-steps').replaceChildren(list);
- const text=fullyRefunded?'Pago simulado reembolsado.'
+ $('tracking-steps').hidden=order.privateStripeTrial===true;
+ const subject=order.privateStripeTrial?'Pago de la prueba privada':order.stripeMode==='live'?'Pago':'Pago simulado';
+ const text=fullyRefunded?subject+' reembolsado.'
   :refundPending?'Reembolso pendiente de confirmación.'
-  :payment==='failed'?'No se completó el pago simulado.'
+  :payment==='failed'?'No se completó el pago.'
   :payment==='expired'?'La sesión de pago venció.'
-  :payment==='processing'?'Stripe está procesando el pago simulado.'
+  :payment==='processing'?'Stripe está procesando el pago.'
+  :order.privateStripeTrial&&payment==='paid'?'Pago confirmado. Es una prueba privada, no se preparará ni entregará un pedido.'
   :(fulfillmentLabels[status]??'Estado de preparación no disponible.');
  $('tracking-state').textContent=text+(order.refundStatus==='partial'?' · Pago parcialmente reembolsado.':'');
- $('tracking-directions').hidden=!pickupAddress||order.fulfillment!=='pickup'||payment!=='paid'||fullyRefunded||refundPending;
+ $('tracking-directions').hidden=order.privateStripeTrial||!pickupAddress||order.fulfillment!=='pickup'||payment!=='paid'||fullyRefunded||refundPending;
 }
 async function refreshTracking(){
  const folio=trackingFolio;if(!validFolio(folio))return;
@@ -115,7 +118,8 @@ async function checkReturnedPayment(folio){
    }
    if(state==='paid'){
     releaseReturnedPayment(order.folio,{clearCart:true});
-    const note=(order.refundStatus==='full'?'Pago simulado reembolsado.':order.refundStatus==='partial'?'Pago simulado parcialmente reembolsado.':'Pago simulado confirmado.');
+    const prefix=order.privateStripeTrial?'Pago de la prueba privada':order.stripeMode==='live'?'Pago':'Pago simulado';
+    const note=prefix+(order.refundStatus==='full'?' reembolsado.':order.refundStatus==='partial'?' parcialmente reembolsado.':order.privateStripeTrial?' confirmado. No se preparará ni entregará un pedido.':' confirmado.');
     msg.textContent=note+' Folio: '+order.folio;return;
    }
    if(state==='failed'||state==='expired'){
@@ -173,7 +177,7 @@ function expectedUnits(lines){return Object.fromEntries(lines.map(({id})=>[id,pr
 function items(){return [...cart].map(([id,quantity])=>({id,quantity}));}
 async function refreshCartMenu(){
  const snapshot=await api('/api/catalog');
- products=snapshot.catalog;stripe=snapshot.stripe;webCash=snapshot.webCash===true;deliveryFee=snapshot.deliveryFee??4000;ordersOpen=snapshot.ordersOpen!==false;cartNeedsRefresh=false;
+ products=snapshot.catalog;stripe=snapshot.stripe;stripeMode=snapshot.stripeMode==='live'?'live':'test';privateStripeTrial=snapshot.privateStripeTrial===true;webCash=snapshot.webCash===true;deliveryFee=snapshot.deliveryFee??4000;ordersOpen=snapshot.ordersOpen!==false;cartNeedsRefresh=false;
  for(const id of cart.keys())if(!products.some(p=>p.id===id))cart.delete(id);
  saveCart();paintCatalog();
 }
@@ -248,13 +252,15 @@ async function loadCatalog(){
  catalogLoading=true;
  if(isStore){menuRetry.hidden=true;menuStatus.hidden=false;menuStatus.textContent='Cargando menú…';}
  try{
- const data=await api('/api/catalog');products=data.catalog;stripe=data.stripe;webCash=data.webCash===true;deliveryFee=data.deliveryFee??4000;ordersOpen=data.ordersOpen!==false;
+ const data=await api('/api/catalog');products=data.catalog;stripe=data.stripe;stripeMode=data.stripeMode==='live'?'live':'test';privateStripeTrial=data.privateStripeTrial===true;webCash=data.webCash===true;deliveryFee=data.deliveryFee??4000;ordersOpen=data.ordersOpen!==false;
  if(isStore)setPickupAddress(data.pickupAddress,data.pickupMapEmbed);
  paintCatalog();
  loadCart();catalogReady=true;
  if(isStore){menuStatus.hidden=true;menuStatus.textContent='';}
  if(basketAboveAvailability(cart))msg.textContent='El carrito contiene más piezas de las disponibles. Ajusta la cantidad para continuar.';
- if(!stripe&&!webCash)msg.textContent='El pago en línea no está disponible. Puedes consultar el menú y tu carrito.';
+ if(privateStripeTrial)$('stripe-mode-banner').textContent=stripe?'Prueba privada de Stripe. Se aplicará un cobro real a la tarjeta. No se preparará ni entregará ningún pedido.':'Prueba privada de Stripe. Solo participantes autorizados pueden pagar.';
+ else if(stripeMode==='live')$('stripe-mode-banner').textContent=stripe?'Pago seguro con tarjeta en Stripe. El total se cobra en pesos mexicanos.':'El pago en línea no está disponible.';
+ if(!stripe&&!webCash)msg.textContent=privateStripeTrial?'Para continuar, inicia la sesión privada autorizada en Caja.':'El pago en línea no está disponible. Puedes consultar el menú y tu carrito.';
  const q=new URLSearchParams(location.search);
  if(isStore&&q.has('pedido'))void checkReturnedPayment(q.get('pedido'));
  else if(isStore&&q.has('cancelado')){msg.textContent='Saliste del pago. Tu carrito se conserva.';location.hash='carrito';}
@@ -268,7 +274,7 @@ await loadCatalog();
 $('tracking-refresh').addEventListener('click',refreshTracking);
 $('order').addEventListener('input',()=>{if(catalogReady)saveCart();render();});
 $('order').addEventListener('submit',async e=>{
- e.preventDefault();if(!catalogReady||!cart.size||!ordersOpen||checkoutBusy||checkoutHeld||(!cartNeedsRefresh&&basketAboveAvailability(cart)))return;checkoutBusy=true;render();
+ e.preventDefault();if(!catalogReady||!cart.size||!ordersOpen||privateStripeTrial&&!stripe||checkoutBusy||checkoutHeld||(!cartNeedsRefresh&&basketAboveAvailability(cart)))return;checkoutBusy=true;render();
  try{
   if(cartNeedsRefresh){
    try{await refreshCartMenu();msg.textContent='Menú actualizado. Revisa tu carrito antes de continuar.';}
@@ -276,6 +282,10 @@ $('order').addEventListener('submit',async e=>{
    return;
   }
   const payload={items:items().sort((a,b)=>a.id.localeCompare(b.id)),mode:$('mode').value,name:$('customer').value.trim(),address:$('mode').value==='delivery'?$('address').value.trim():'',...(webCash&&$('payment-method').value==='cash'?{paymentMethod:'cash'}:{})};
+  if(privateStripeTrial){
+   if(!window.confirm('Prueba privada: se realizará un cobro real con tarjeta. No se preparará ni entregará nada. ¿Continuar?'))return;
+  }
+  if(stripeMode==='live'&&payload.paymentMethod!=='cash')payload.expectedStripeMode='live';
   const requestId=await checkoutId(payload);
   const data=await api('/api/checkout',{body:{requestId,...payload,expectedUnits:expectedUnits(payload.items)}});
   checkoutFolio=data.folio;saveCart();
@@ -284,6 +294,7 @@ $('order').addEventListener('submit',async e=>{
  }catch(error){
   msg.textContent=error.network?'Se perdió la conexión antes de confirmar el estado del pedido. Tu carrito se conserva. Cuando vuelva la conexión, reintenta con los mismos datos.':error.message;
   if(error.code==='store_closed')ordersOpen=false;
+  if(error.code==='checkout_mode_changed'){checkoutIntent=null;checkoutFolio=null;cartNeedsRefresh=true;saveCart();}
   if(['inventory_unavailable','menu_price_changed'].includes(error.code)){
    cartNeedsRefresh=true;
    try{await refreshCartMenu();}
@@ -630,7 +641,7 @@ async function startOperators() {
   renderOrders();
  });
  const remoteCashOrder=o=>['web','whatsapp','instagram'].includes(o.source)&&o.payment==='cash'&&['cash_due','cash_received'].includes(o.checkoutStatus);
- const paymentLabel=o=>isTransfer(o)?(transferLabels[o.transferReview?.status]??'Transferencia · en espera'):(o.source==='web'||remoteCashOrder(o))&&checkoutLabels[o.checkoutStatus]?checkoutLabels[o.checkoutStatus]:(payments[o.payment]??o.payment);
+ const paymentLabel=o=>o.privateStripeTrial?(o.payment==='paid'?'Pagado · prueba privada Stripe':'Pendiente · prueba privada Stripe'):isTransfer(o)?(transferLabels[o.transferReview?.status]??'Transferencia · en espera'):(o.source==='web'||remoteCashOrder(o))&&checkoutLabels[o.checkoutStatus]?checkoutLabels[o.checkoutStatus]:(payments[o.payment]??o.payment);
  const date=v=>new Date(v).toLocaleString('es-MX',{timeZone:'America/Hermosillo',dateStyle:'medium',timeStyle:'short'});
  const short=v=>v.slice(0,8).toUpperCase();
  function cents(raw) {
@@ -694,12 +705,12 @@ async function startOperators() {
  });
  function operatorMessage(){return currentView==='kitchen'?kitchenMessage:crmMessage;}
  function nextStage(order){
-  if(transferHeld(order)||!['paid','cash'].includes(order.payment)||['full','pending'].includes(order.refundStatus)||order.inventoryStatus==='hold')return null;
+  if(order.privateStripeTrial||order.otherStripeEnvironment||transferHeld(order)||!['paid','cash'].includes(order.payment)||['full','pending'].includes(order.refundStatus)||order.inventoryStatus==='hold')return null;
   const sequence=stages[order.fulfillment]??[],step=sequence.indexOf(order.fulfillmentStatus);
   return step>=0?sequence[step+1]??null:null;
  }
- function isInventoryHold(order){return !transferHeld(order)&&order.inventoryStatus==='hold'&&!['full','pending'].includes(order.refundStatus);}
- function comandaRows(order){return [el('h3','Garden Waffle'),el('p',remoteCashOrder(order)&&['whatsapp','instagram'].includes(order.source)?'COMANDA PRUEBA · '+labels[order.source].toUpperCase()+' · NO PREPARAR · '+checkoutLabels[order.checkoutStatus]+' '+money(order.total):order.checkoutStatus==='cash_due'?'EFECTIVO POR COBRAR · '+money(order.total):order.checkoutStatus==='cash_received'?'EFECTIVO RECIBIDO':isTransfer(order)?'TRANSFERENCIA VERIFICADA':'COMANDA SIMULADA · NO PREPARAR'),el('p','Folio: '+short(order.folio)),el('p',order.fulfillment==='delivery'?'ENTREGA A DOMICILIO':'RECOGER'),...(order.details?.lines??[]).map(l=>row(l.name,'× '+l.quantity))];}
+ function isInventoryHold(order){return !order.privateStripeTrial&&!order.otherStripeEnvironment&&!transferHeld(order)&&order.inventoryStatus==='hold'&&!['full','pending'].includes(order.refundStatus);}
+ function comandaRows(order){return [el('h3','Garden Waffle'),el('p',remoteCashOrder(order)&&['whatsapp','instagram'].includes(order.source)?'COMANDA PRUEBA · '+labels[order.source].toUpperCase()+' · NO PREPARAR · '+checkoutLabels[order.checkoutStatus]+' '+money(order.total):order.checkoutStatus==='cash_due'?'EFECTIVO POR COBRAR · '+money(order.total):order.checkoutStatus==='cash_received'?'EFECTIVO RECIBIDO':isTransfer(order)?'TRANSFERENCIA VERIFICADA':order.stripeMode==='live'&&!order.privateStripeTrial?'COMANDA · PAGO CONFIRMADO STRIPE':'COMANDA SIMULADA · NO PREPARAR'),el('p','Folio: '+short(order.folio)),el('p',order.fulfillment==='delivery'?'ENTREGA A DOMICILIO':'RECOGER'),...(order.details?.lines??[]).map(l=>row(l.name,'× '+l.quantity))];}
  const kitchenPrintLabels={queued:'Ticket pendiente de enviar',sending:'Enviando a la impresora',spooled:'Enviado a Windows. Verifica el papel.',review:'Revisa la impresora antes de reimprimir',manual:'Impresión manual seleccionada'};
  function showPrintConnection(state){
   const messages={disabled:'Impresión automática desactivada. El botón Imprimir sigue disponible.',offline:'Conector de Windows sin conexión. Puedes imprimir manualmente.',connected:'Conector de Windows conectado.'};
@@ -740,7 +751,7 @@ async function startOperators() {
   void checkPrinter();
  }
  async function printOrderManual(order,rows,message){
-  if(transferHeld(order)||order.source==='instagram'&&!remoteCashOrder(order)&&!isTransfer(order))return;
+  if(order.privateStripeTrial||order.otherStripeEnvironment||transferHeld(order)||order.source==='instagram'&&!remoteCashOrder(order)&&!isTransfer(order))return;
   if(['web','whatsapp'].includes(order.source)||order.source==='instagram'&&(remoteCashOrder(order)||isTransfer(order))||order.source==='pos'&&order.printStatus){
    const epoch=version;
    let result;
@@ -849,7 +860,7 @@ async function startOperators() {
   if(!results.length)list.append(el('p',orders.length?'No hay pedidos que coincidan.':'No hay pedidos cargados.'));
   for(const o of results){
    const div=el('div','','order-summary');
-   const left=el('div');left.append(el('strong',(labels[o.source]??'Otro canal')+' · '+short(o.folio)),el('span',paymentLabel(o)+(o.inventoryStatus==='hold'?' · Retenido por stock':'')+(fulfillmentLabels[o.fulfillmentStatus]?' · '+fulfillmentLabels[o.fulfillmentStatus]:'')+(o.refundStatus&&o.refundStatus!=='none'?' · '+(refundLabels[o.refundStatus]??o.refundStatus):'')+' · '+date(o.created),'order-meta'));
+   const left=el('div');left.append(el('strong',(labels[o.source]??'Otro canal')+' · '+short(o.folio)),el('span',paymentLabel(o)+(o.inventoryStatus==='hold'?' · Retenido por stock':'')+(!o.privateStripeTrial&&fulfillmentLabels[o.fulfillmentStatus]?' · '+fulfillmentLabels[o.fulfillmentStatus]:'')+(o.refundStatus&&o.refundStatus!=='none'?' · '+(refundLabels[o.refundStatus]??o.refundStatus):'')+' · '+date(o.created),'order-meta'));
    const btn=button('Ver pedido',()=>{selected=o.folio;renderDetail();});btn.className='outline';btn.setAttribute('aria-label','Ver pedido '+short(o.folio));btn.setAttribute('aria-haspopup','dialog');orderButtons.set(o.folio,btn);
    div.append(left,el('strong',money(o.total)),btn);list.append(div);
   }
@@ -866,7 +877,7 @@ async function startOperators() {
   title.id='order-detail-title';close.className='outline';close.setAttribute('aria-label','Cerrar detalle del pedido');
   head.append(title,close);
   ol.append(head,el('p',(labels[order.source]??'Otro canal')+' · '+date(order.created)),row('Folio completo',order.folio),row('Pago',paymentLabel(order)),row('Modalidad',order.fulfillment==='delivery'?'Entrega':'Recoger'));
-  if(fulfillmentLabels[order.fulfillmentStatus])ol.append(row('Preparación',fulfillmentLabels[order.fulfillmentStatus]));
+  if(!order.privateStripeTrial&&fulfillmentLabels[order.fulfillmentStatus])ol.append(row('Preparación',fulfillmentLabels[order.fulfillmentStatus]));
   if(stockLabels[order.inventoryStatus])ol.append(row('Inventario',stockLabels[order.inventoryStatus]));
   const next=nextStage(order);
   if(order.checkoutStatus==='cash_due'&&['ready_pickup','out_for_delivery'].includes(order.fulfillmentStatus))ol.append(cashConfirmButton(order));
@@ -888,7 +899,7 @@ async function startOperators() {
    if(Number.isSafeInteger(order.refundableCents))ol.append(row('Disponible para reembolso',money(order.refundableCents)));
    const history=order.refunds??[];
    for(const r of history)ol.append(row('Reembolso · '+(refundLabels[r.status]??r.status),money(r.amountCents)));
-   if(order.payment==='paid'){
+   if(order.payment==='paid'&&!order.otherStripeEnvironment){
     const sync=button('Cotejar con Stripe',()=>void syncRefunds(order,sync));sync.className='outline';ol.append(sync);
     let attempt=refundAttempts.get(order.folio);
     if(attempt&&history.some(r=>r.id===attempt.requestId&&r.status!=='submitting')) {refundAttempts.delete(order.folio);attempt=null;}
