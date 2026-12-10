@@ -78,7 +78,9 @@ function releaseReturnedPayment(folio,{clearCart=false}={}){
 }
 function setPickupAddress(address,embed){
  pickupAddress=typeof address==='string'?address.trim():'';
- const stamp=$('pickup-address'),directions=$('pickup-directions');
+ const stamp=$('pickup-address'),directions=$('pickup-directions'),footerAddress=$('footer-address'),footerDirections=$('footer-directions');
+ if(footerAddress){footerAddress.textContent=pickupAddress;footerAddress.hidden=!pickupAddress;}
+ if(footerDirections)footerDirections.hidden=!pickupAddress;
  stamp.textContent=pickupAddress;stamp.hidden=!pickupAddress;directions.hidden=!pickupAddress;
  $('pickup-unavailable').hidden=Boolean(pickupAddress);
  const frame=$('pickup-map');
@@ -91,7 +93,8 @@ function setPickupAddress(address,embed){
   const map=new URL('https://www.google.com/maps/dir/');
   map.search=new URLSearchParams({api:'1',destination:pickupAddress}).toString();
   directions.href=map.href;
- }else directions.removeAttribute('href');
+  if(footerDirections)footerDirections.href=map.href;
+ }else{directions.removeAttribute('href');footerDirections?.removeAttribute('href');}
 }
 function showTracking(folio) {
  trackingFolio=folio;$('seguimiento').hidden=false;
