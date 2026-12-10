@@ -270,3 +270,9 @@ body[data-page="pos"] .site-footer{padding-top:1.25rem;padding-bottom:1.25rem}
 .info-section h2{font-size:clamp(1.45rem,3.5vw,2.1rem)}
 .info-section p{max-width:69ch}
 .info-page .footer-bottom{margin:0;border:0;padding:0}
+
+/* Persistent operator-only printer alert. */
+.print-monitor{display:flex;align-items:center;justify-content:space-between;gap:.75rem 1.1rem;flex-wrap:wrap;margin:.6rem 0 .9rem;padding:.8rem 1rem;border:1px solid #b16950;border-radius:.45rem;background:#fff0e4;color:#742e20}
+.print-monitor p{max-width:72ch;margin:.22rem 0 0;color:inherit;font-size:.88rem}
+.print-monitor .outline{margin-left:0}
+.print-monitor[data-state="connected"]{background:#eef5e9;border-color:#6c8b60;color:#26472c}

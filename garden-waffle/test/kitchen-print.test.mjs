@@ -138,3 +138,30 @@ test('un pedido Stripe todavía impago no tiene respaldo manual ni comanda autom
  assert.equal((await h.manual(o)).status,200);
  assert.equal(await h.claim(),null);
 });
+
+test('operador distingue offline, cola Windows averiada, pendiente, recuperación y revisión después de vencer',async t=>{
+ const h=await harness(t);
+ const monitor=async(headers=h.ops)=>await h.printing(' ',headers); // monitor itself must require session.
+ const read=async()=>{
+  const r=await h.printing();
+  assert.equal(r.status,200);
+  // Build a monitor URL from the already authorized path without exposing job details.
+  return fetch(r.url+'?monitor=1',{headers:h.ops}).then(x=>x.json());
+ };
+ assert.equal((await monitor({})).status,401);
+ assert.deepEqual(await read(),{connection:'offline',state:null,pending:0,review:0});
+ assert.equal((await h.post('/api/print/heartbeat',{status:'queue_unavailable'},h.ops)).status,401);
+ assert.equal((await h.post('/api/print/heartbeat',{status:'ready'},h.auth)).status,400);
+ const o=await h.checkout();await h.pay(o);
+ assert.deepEqual(await read(),{connection:'offline',state:null,pending:1,review:0});
+ assert.equal((await h.post('/api/print/heartbeat',{status:'queue_unavailable'},h.auth)).status,200);
+ assert.deepEqual(await read(),{connection:'queue_unavailable',state:null,pending:1,review:0});
+ const first=await h.claim();assert.equal(first.folio,o.folio);
+ assert.deepEqual(await read(),{connection:'connected',state:null,pending:1,review:0});
+ h.advance(120001);
+ assert.deepEqual(await read(),{connection:'offline',state:null,pending:0,review:1});
+ assert.equal(await h.claim(),null);
+ assert.deepEqual(await read(),{connection:'connected',state:null,pending:0,review:1});
+ assert.equal((await h.manual(o)).status,200);
+ assert.deepEqual(await read(),{connection:'connected',state:null,pending:0,review:0});
+});

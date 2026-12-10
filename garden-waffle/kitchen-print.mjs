@@ -27,10 +27,24 @@ export function makeKitchenPrint(db){
   if(row.state==='queued'&&row.created<=now-freshMs||row.state==='sending'&&row.deadline<=now)return 'review';
   return row.state;
  };
+ const monitorRows=db.prepare(`SELECT j.state,j.created,j.deadline FROM gw_kitchen_print_jobs j
+   JOIN gw_orders o ON o.request_id=j.order_id
+   LEFT JOIN gw_fulfillment f ON f.order_id=o.request_id
+   WHERE j.state IN ('queued','sending','review') AND o.stripe_private=0
+    AND (f.stage IS NULL OR f.stage<>'completed') AND (?=1 OR o.source<>'instagram')
+    AND (o.source<>'web' OR o.payment='cash' OR o.stripe_mode=?)`);
  const mark=db.prepare('UPDATE gw_kitchen_print_jobs SET state=? WHERE order_id=?');
  return {
   enqueue(id,now){db.prepare("INSERT OR IGNORE INTO gw_kitchen_print_jobs(order_id,state,created) VALUES(?,'queued',?)").run(id,now);},
   state:readState,
+  monitor(now,{allowInstagram=false,stripeMode='test'}={}){
+   let pending=0,review=0;
+   for(const job of monitorRows.all(Number(allowInstagram),stripeMode)){
+    if(job.state==='review'||job.state==='queued'&&job.created<=now-freshMs||job.state==='sending'&&job.deadline<=now)review++;
+    else pending++;
+   }
+   return {pending,review};
+  },
   reserveManual(id,now){
    const state=readState(id,now);
    if(state==='sending')return {blocked:true,state};
