@@ -616,7 +616,10 @@ test('Tienda: efectivo es optativo; un extra no inicia pedido sin waffle y domic
  const cards=p.get('products').children;
  await cards[1].find(n=>n.textContent==='Agregar al carrito').fire('click');
  assert.equal(p.get('checkout').disabled,true);
- await cards[0].find(n=>n.textContent==='Agregar al carrito').fire('click');
+ await cards[0].find(n=>n.textContent==='Elegir toppings').fire('click');
+ assert.equal(p.get('topping-dialog').open,true);
+ assert.equal(p.get('topping-save').disabled,false);
+ p.get('topping-save').onclick();
  p.get('mode').value='delivery';p.get('customer').value='QA';p.get('address').value='Dirección ficticia';
  await p.get('order').fire('input');
  assert.match(p.get('totals').text().join(' '),/Total \$148\.00/);

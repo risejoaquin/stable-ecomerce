@@ -5,7 +5,7 @@ import {randomUUID,timingSafeEqual,createHash,createHmac} from 'node:crypto';
 import {pathToFileURL} from 'node:url';
 import {readFile} from 'node:fs/promises';
 import {existsSync} from 'node:fs';
-import {quote,DELIVERY_MINOR,validRequestId,operationalStatus,fulfillmentTargets,nextFulfillment,menuDisplay,confirmedTransfer} from './domain.mjs';
+import {quote,DELIVERY_MINOR,validRequestId,operationalStatus,fulfillmentTargets,nextFulfillment,menuDisplay,confirmedTransfer,quotedUnitPrices,quotedProducts} from './domain.mjs';
 import {openStore} from './store.mjs';
 import {makeStripeRefunds} from './refunds.mjs';
 import {makeOperatorAuth} from './operators-auth.mjs';
@@ -214,7 +214,7 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
   // Private trial is card-only; no other payment methods are opened by this opt-in.
   if(liveMode){data.set('payment_method_types[0]','card');data.set('metadata[gw_stripe_mode]','live');}
   const items=[...o.details.lines,...(o.details.delivery?[{name:'Entrega a domicilio',unit:o.details.delivery,quantity:1}]:[])];
-  items.forEach((v,i)=>{const k='line_items['+i+']';data.set(k+'[price_data][currency]','mxn');data.set(k+'[price_data][product_data][name]',v.name);data.set(k+'[price_data][unit_amount]',v.unit);data.set(k+'[quantity]',v.quantity);});
+  items.forEach((v,i)=>{const k='line_items['+i+']';data.set(k+'[price_data][currency]','mxn');data.set(k+'[price_data][product_data][name]',v.toppings?.length?(v.name+' + '+v.toppings.map(t=>t.name).join(' + ')).slice(0,250):v.name);data.set(k+'[price_data][unit_amount]',v.unit);data.set(k+'[quantity]',v.quantity);});
   const s=await stripeCheckoutRequest('',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded','Idempotency-Key':o.request_id},body:data});
   return checkoutUrl(o,s);
  }
@@ -497,12 +497,12 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
     const o=db.zTransaction(()=>{
      const existing=db.get(body.requestId),menu=db.catalog();
      // Retries reproduce the original quote; only new purchases consult today's menu.
-     const prices=existing?existing.details.lines.map(l=>({id:l.id,name:l.name,cents:l.unit})):menu;
-     let q;try{q=quote(body.items,mode,{products:prices});}catch(e){throw err(400,e.message);}
+     const prices=existing?quotedProducts(existing.details.lines):menu;
+     let q;try{q=quote(body.items,mode,{products:prices});}catch(e){throw err(e.status??400,e.message,{code:e.code});}
      if(!existing&&(liveMode||Object.hasOwn(body,'expectedUnits'))){
-      const expected=body.expectedUnits;
-      if(!expected||typeof expected!=='object'||Array.isArray(expected)||Object.keys(expected).length!==q.lines.length||q.lines.some(l=>!Number.isSafeInteger(expected[l.id])))throw err(400,'Confirma los precios del pedido.');
-      if(q.lines.some(l=>expected[l.id]!==l.unit))throw err(409,'El precio del menú cambió. Revisa el nuevo total antes de confirmar.',{code:'menu_price_changed'});
+      const expected=body.expectedUnits,pricedSkus=quotedUnitPrices(q.lines);
+      if(!expected||typeof expected!=='object'||Array.isArray(expected)||Object.keys(expected).length!==pricedSkus.size||[...pricedSkus.keys()].some(id=>!Object.hasOwn(expected,id)||!Number.isSafeInteger(expected[id])))throw err(400,'Confirma los precios del pedido.');
+      if([...pricedSkus].some(([id,unit])=>expected[id]!==unit))throw err(409,'El precio del menú cambió. Revisa el nuevo total antes de confirmar.',{code:'menu_price_changed'});
      }
      if(privateStripeTrial&&q.total>trialMaxCents)throw err(409,'El total supera el límite de esta prueba privada.',{code:'private_trial_amount_limit'});
      if(pos&&(!Number.isSafeInteger(cash)||cash<q.total||cash>10000000))throw err(400,'El efectivo debe cubrir el total.');

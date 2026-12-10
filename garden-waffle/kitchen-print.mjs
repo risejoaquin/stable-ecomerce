@@ -17,6 +17,8 @@ function display(value,max=120){
  return String(value??'').replace(/[\p{Cc}\p{Cf}]/gu,' ').replace(/\s+/g,' ').trim().slice(0,max);
 }
 
+const ticketItem=line=>[line.quantity+' x '+display(line.name),...(line.toppings??[]).map(t=>'  + '+display(t.name))];
+
 export function makeKitchenPrint(db){
  const orderStatus=db.prepare('SELECT state,created,deadline FROM gw_kitchen_print_jobs WHERE order_id=?');
  const readState=(id,now)=>{
@@ -50,12 +52,12 @@ export function makeKitchenPrint(db){
     const money=cents=>'$'+(cents/100).toFixed(2);
     const lines=row.source==='pos'?[
      'Garden Waffles','TICKET DE MOSTRADOR','SIN VALIDEZ FISCAL',folio,
-     ...data.lines.flatMap(l=>[l.quantity+' x '+display(l.name),money(l.unit*l.quantity)]),
+     ...data.lines.flatMap(l=>[...ticketItem(l),money(l.unit*l.quantity)]),
      'Total: '+money(row.total_minor),'Efectivo: '+money(data.cash),'Cambio: '+money(data.change)
     ]:[
      'Garden Waffles',...(['whatsapp','instagram'].includes(row.source)?['COMANDA PRUEBA · '+row.source.toUpperCase(),'NO PREPARAR',row.payment==='paid'&&data.paymentMethod==='transfer'?'Transferencia confirmada: '+money(row.total_minor):'Efectivo por cobrar: '+money(row.total_minor)]:row.payment==='cash'?['COMANDA · PAGO EN EFECTIVO','Cobrar: '+money(row.total_minor)]:row.stripe_mode==='live'&&row.stripe_private===0&&row.payment==='paid'?['COMANDA · PAGO CONFIRMADO','Stripe: '+money(row.total_minor)]:['COMANDA SIMULADA','NO PREPARAR']),folio,
      row.fulfillment==='delivery'?'ENTREGA A DOMICILIO':'RECOGER',
-     ...data.lines.map(l=>l.quantity+' x '+display(l.name))
+     ...data.lines.flatMap(ticketItem)
     ];
     return {folio:row.folio,lease,lines};
    }

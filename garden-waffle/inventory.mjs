@@ -97,7 +97,11 @@ export function makeInventory(db,products=()=>catalog){
  }
  function requirements(lines){
   const needed=new Map();
-  for(const line of lines)for(const p of recipe(line.id))needed.set(p.ingredientId,(needed.get(p.ingredientId)??0)+p.quantity*line.quantity);
+  for(const line of lines){
+   for(const id of [line.id,...(line.toppings??[]).map(t=>t.id)]){
+    for(const p of recipe(id))needed.set(p.ingredientId,(needed.get(p.ingredientId)??0)+p.quantity*line.quantity);
+   }
+  }
   return Array.from(needed,([ingredientId,quantity])=>({ingredientId,quantity})).sort((a,b)=>a.ingredientId.localeCompare(b.ingredientId));
  }
  function canCapture(lines){return shortages(requirements(lines)).length===0;}
