@@ -19,10 +19,10 @@ const ordersDefinition=name=>`CREATE TABLE ${name}(
 function fsyncPath(path){
  const fd=openSync(path,'r');try{fsyncSync(fd);}finally{closeSync(fd);}
 }
-function backupBeforeWhatsAppMigration(db){
+function backupBeforeMigration(db,suffix,description,{locked=false}={}){
  const live=db.location();
  if(!live)return; // In-memory test databases have no file to preserve.
- const backup=live+'.pre-wa-v1.sqlite',pending=backup+'.part';
+ const backup=live+suffix,pending=backup+'.part';
  let ownsPending=false;
  try{
   const leftover=lstatSync(pending,{throwIfNoEntry:false});
@@ -31,7 +31,11 @@ function backupBeforeWhatsAppMigration(db){
    unlinkSync(pending);
   }
   const fd=openSync(pending,'wx',0o600);ownsPending=true;closeSync(fd);
-  db.prepare('VACUUM INTO ?').run(pending);
+  // VACUUM INTO cannot run on the migration connection inside BEGIN IMMEDIATE.
+  // A read-only connection sees the same committed WAL image while writers are excluded.
+  const source=locked?new DatabaseSync(live,{readOnly:true}):db;
+  try{source.prepare('VACUUM INTO ?').run(pending);}
+  finally{if(locked)source.close();}
   const snapshot=new DatabaseSync(pending,{readOnly:true});
   try{
    if(snapshot.prepare('PRAGMA quick_check').get()?.quick_check!=='ok'||
@@ -45,19 +49,38 @@ function backupBeforeWhatsAppMigration(db){
   if(process.platform!=='win32')fsyncPath(dirname(backup));
  }catch(cause){
   if(ownsPending)try{unlinkSync(pending);}catch{}
-  throw new Error('No se pudo asegurar la copia SQLite previa a WhatsApp. La migración no se inició.',{cause});
+  throw new Error('No se pudo asegurar la copia SQLite previa a '+description+'. La migración no se inició.',{cause});
  }
+}
+function migrateStripeMode(db){
+ const columns=()=>new Set(db.prepare('PRAGMA table_info(gw_orders)').all().map(c=>c.name));
+ const prior=columns();
+ if(!prior.size||prior.has('stripe_mode')&&prior.has('stripe_private'))return;
+ db.exec('BEGIN IMMEDIATE');
+ try{
+  const before=columns();
+  if(!before.has('stripe_mode')||!before.has('stripe_private')){
+   backupBeforeMigration(db,'.pre-stripe-mode-v1.sqlite','los entornos Stripe',{locked:true});
+   if(!before.has('stripe_mode'))db.exec("ALTER TABLE gw_orders ADD COLUMN stripe_mode TEXT NOT NULL DEFAULT 'test' CHECK(stripe_mode IN ('test','live'))");
+   if(!before.has('stripe_private')){
+    db.exec("ALTER TABLE gw_orders ADD COLUMN stripe_private INTEGER NOT NULL DEFAULT 0 CHECK(stripe_private IN (0,1))");
+    // The earlier, partial mode schema was private-only. Never reinterpret its live rows as public.
+    if(before.has('stripe_mode'))db.exec("UPDATE gw_orders SET stripe_private=1 WHERE stripe_mode='live'");
+   }
+  }
+  db.exec('COMMIT');
+ }catch(error){db.exec('ROLLBACK');throw error;}
 }
 function migrateWhatsAppSource(db){
  const old=db.prepare("SELECT sql FROM sqlite_schema WHERE type='table' AND name='gw_orders'").get();
  if(!old||old.sql.includes("'whatsapp'"))return;
- backupBeforeWhatsAppMigration(db);
+ backupBeforeMigration(db,'.pre-wa-v1.sqlite','WhatsApp');
  // Rebuild only the parent table; existing references continue to point at gw_orders.
  db.exec('PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE;');
  try {
   db.exec(ordersDefinition('gw_orders_wa_next')+`
-   INSERT INTO gw_orders_wa_next (request_id,fingerprint,folio,created,source,payment,fulfillment,total_minor,payload,stripe_session)
-   SELECT request_id,fingerprint,folio,created,source,payment,fulfillment,total_minor,payload,stripe_session FROM gw_orders;
+   INSERT INTO gw_orders_wa_next (request_id,fingerprint,folio,created,source,payment,fulfillment,total_minor,payload,stripe_session,stripe_mode,stripe_private)
+   SELECT request_id,fingerprint,folio,created,source,payment,fulfillment,total_minor,payload,stripe_session,stripe_mode,stripe_private FROM gw_orders;
    DROP TABLE gw_orders;
    ALTER TABLE gw_orders_wa_next RENAME TO gw_orders;
   `);
@@ -70,7 +93,7 @@ export function openStore(path){
  if(path!==':memory:')mkdirSync(dirname(path),{recursive:true});
  const db=new DatabaseSync(path);
  db.exec('PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;');
- try{migrateWhatsAppSource(db);}catch(error){db.close();throw error;}
+ try{migrateStripeMode(db);migrateWhatsAppSource(db);}catch(error){db.close();throw error;}
  db.exec(`
  ${ordersDefinition('IF NOT EXISTS gw_orders')}
  ${inventorySchema}
@@ -127,12 +150,6 @@ export function openStore(path){
  );
  
  `);
- if(!db.prepare('PRAGMA table_info(gw_orders)').all().some(c=>c.name==='stripe_mode')){
-  db.exec("ALTER TABLE gw_orders ADD COLUMN stripe_mode TEXT NOT NULL DEFAULT 'test' CHECK(stripe_mode IN ('test','live'))");
- }
- if(!db.prepare('PRAGMA table_info(gw_orders)').all().some(c=>c.name==='stripe_private')){
-  db.exec("ALTER TABLE gw_orders ADD COLUMN stripe_private INTEGER NOT NULL DEFAULT 0 CHECK(stripe_private IN (0,1))");
- }
  const insert=db.prepare('INSERT OR IGNORE INTO gw_orders (request_id,fingerprint,folio,created,source,payment,fulfillment,total_minor,payload) VALUES(?,?,?,?,?,?,?,?,?)');
  const orderSelect=`SELECT gw_orders.*,gw_stripe_checkout_states.status AS checkout_state,
   gw_web_cash_receipts.received AS cash_received,gw_fulfillment.stage AS fulfillment_stage,gw_fulfillment.changed AS fulfillment_changed
