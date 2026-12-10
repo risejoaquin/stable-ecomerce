@@ -13,6 +13,10 @@ En el menú, **Elegir toppings** muestra solo los extras compatibles con el waff
 
 Los extras nuevos no se venden sueltos. Chocolate de $12 conserva su compra individual y su modalidad de recogida; cuando se agrega como topping también requiere recogida. Los demás extras admiten ambas modalidades. Caja → Menú permite cambiar los precios y pausar extras.
 
+## Venta de mostrador
+
+En **Caja**, selecciona un waffle desde el acceso rápido o el selector de varias piezas. Puedes elegir sus toppings, agregarlo sin extras o editar la combinación antes de registrar la venta. El total, el cambio y el ticket toman los extras de cada renglón. El Chocolate de $12 también se puede vender suelto en mostrador.
+
 ## Activar descuentos de inventario
 
 1. En **Caja → Inventario**, elige un waffle o topping y pulsa **Cargar receta sugerida**.

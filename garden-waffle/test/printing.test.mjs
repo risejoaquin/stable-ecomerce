@@ -856,3 +856,63 @@ test('Caja distingue referencia duplicada y comprobante cambiado; conserva el pe
  await reload.fire('click');assert.equal(writes,2);
  assert.equal(get('order-detail').open,true);assert.equal(detail.find(n=>n.placeholder==='Referencia del abono').value,'');
 });
+
+test('Caja aplica toppings compatibles también a varias piezas, conserva variantes y reintenta sin duplicar',async()=>{
+ const waffle={...catalog[0],kind:'waffle',allowedToppings:['topping_chocolate'],available:5};
+ const chocolate={id:'topping_chocolate',name:'Chocolate',cents:1200,kind:'topping',available:3,pickupOnly:true};
+ const extras={id:'chispas',name:'Chispas',kind:'topping',cents:700};
+ const bodies=[],folio=randomUUID();
+ const page=await pilotPage('pos','',(path,options)=>{
+  if(path==='/api/catalog')return {catalog:[waffle,chocolate,extras]};
+  if(path==='/api/operators/orders')return {orders:[]};
+  if(path==='/api/operators/sales'){
+   bodies.push(JSON.parse(options.body));
+   if(bodies.length===1)throw new Error('Se perdió la respuesta');
+   return {folio,source:'pos',payment:'cash',fulfillment:'pickup',created:'2026-12-10T08:00:00Z',total:30900,
+    details:{lines:[{id:'fresa',name:'Fresa y crema',quantity:2,unit:10700,toppings:[{id:'topping_chocolate',name:'Chocolate',unit:1200}]},{id:'fresa',name:'Fresa y crema',quantity:1,unit:9500}],cash:40000,change:9100}};
+  }
+  return {authenticated:true};
+ });
+ const {get}=page;
+ const [quick,standalone,modifier]=get('pos-quick').children;
+ await modifier.fire('click');
+ assert.match(get('pos-message').textContent,/Agrega al menos un waffle/);
+ get('cash').value='400';await get('cash').fire('input');
+ assert.equal(get('save-sale').disabled,true);
+ await get('pos-lines').children[0].find(n=>n['aria-label']==='Reducir Chispas').fire('click');
+
+ // Chocolate sigue permitido solo, pero no desplaza la selección de toppings.
+ await standalone.fire('click');
+ assert.equal(get('save-sale').disabled,false);
+ await get('pos-lines').children[0].find(n=>n['aria-label']==='Reducir Chocolate').fire('click');
+ assert.equal(quick['aria-haspopup'],'dialog');
+ await quick.fire('click');
+ assert.deepEqual(get('topping-options').children.map(row=>row.children[0].value),['topping_chocolate']);
+ get('topping-save').onclick();
+
+ get('pos-item').value='fresa';get('pos-qty').value='2';
+ await get('add-pos').fire('click');
+ const chocolateControl=get('topping-options').children[0].children[0];
+ chocolateControl.checked=true;await chocolateControl.fire('change');
+ assert.equal(get('topping-total').textContent,'2 piezas · $214.00');
+ assert.equal(get('topping-save').textContent,'Agregar a la venta');
+ get('topping-save').onclick();
+ assert.equal(get('pos-qty').value,1);
+ let configured=get('pos-lines').children.find(r=>r.text().includes('Chocolate'));
+ assert.match(configured.text().join(' '),/Fresa y crema × 2.*Chocolate.*214\.00/);
+ assert.match(get('pos-total').text().join(' '),/309\.00.*Cambio estimado.*91\.00/);
+ await configured.find(n=>n.textContent==='Editar toppings').fire('click');
+ assert.equal(get('topping-options').children[0].children[0].checked,true);
+ await get('topping-cancel').fire('click');
+ assert.match(get('pos-total').text().join(' '),/309\.00/);
+ await get('cashier').fire('submit');
+ assert.match(get('save-sale').textContent,/Reintentar la misma venta/);
+ configured=get('pos-lines').children.find(r=>r.text().includes('Chocolate'));
+ assert.equal(configured.find(n=>n.textContent==='Editar toppings').disabled,true);
+ await get('cashier').fire('submit');
+ assert.deepEqual(bodies[0],bodies[1]);
+ assert.deepEqual(bodies[1].expectedUnits,{fresa:9500,topping_chocolate:1200});
+ assert.ok(bodies[1].items.some(({id,quantity,toppings})=>id==='fresa'&&quantity===2&&toppings?.[0]==='topping_chocolate'));
+ assert.ok(bodies[1].items.some(({id,quantity,toppings})=>id==='fresa'&&quantity===1&&!toppings));
+ assert.match(get('ticket').text().join(' '),/Fresa y crema \+ Chocolate × 2/);
+});
