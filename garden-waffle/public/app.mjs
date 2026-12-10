@@ -494,7 +494,8 @@ async function startOperators() {
  const actions={preparing:'Marcar en preparación',ready_pickup:'Marcar listo para recoger',out_for_delivery:'Marcar en reparto',completed:'Completar entrega'};
  const stockLabels={untracked:'Sin receta',deducted:'Descontado',hold:'Retenido por stock'};
  const printerConnection=$('printer-connection'),receiptQueue=$('receipt-queue-status');
- let receiptOrder=null,printPoll=null,connectionLoaded=false;
+ const printMonitor=$('print-monitor'),printMonitorTitle=$('print-monitor-title'),printMonitorDetail=$('print-monitor-detail'),printMonitorOrders=$('print-monitor-orders');
+ let receiptOrder=null,printPoll=null,connectionLoaded=false,printReading=false,printRerun=false;
  let kitchenTick=null,currentView='pos',inventory=null,inventoryBusy=false,inventoryTicket=0,recipeDraft=new Map(),recipeProduct='',movementIntent=null;
  let posRetry=null,orders=[],selected=null,loading=false,active=false,savePending=false,version=0,orderRevision=0;
  const ol=$('order-detail'),orderButtons=new Map();
@@ -826,7 +827,7 @@ async function startOperators() {
   login.hidden=next;panel.hidden=!next;authMessage.textContent=message;authMessage.hidden=!message;
   if(!next){
    resetRegister();resetTransferMonitor();
-   stopPrintPolling();receiptOrder=null;connectionLoaded=false;printerConnection.textContent='Consultando la impresión automática…';receiptQueue.hidden=true;
+   stopPrintPolling();printRerun=false;if(printMonitor)printMonitor.hidden=true;receiptOrder=null;connectionLoaded=false;printerConnection.textContent='Consultando la impresión automática…';receiptQueue.hidden=true;
    closeMenuEditor({restore:false});menuList.replaceChildren();menuRows.clear();menuMessage.textContent='';
    shopState=null;shopToggle.hidden=true;shopStatus.removeAttribute('data-state');shopStatus.textContent='Consultando pedidos web…';$('kitchen-sync').textContent='Sin actualización confirmada.';if(cashToday){cashToday.hidden=true;cashToday.textContent='';}
    $('stock-alert').hidden=true;$('stock-alert').textContent='';lowStockRevision++;
@@ -854,8 +855,7 @@ async function startOperators() {
   if(active&&view==='inventory')void refreshInventory();
   if(view!=='kitchen')stopKitchenTick();
   if(view==='kitchen'){scheduleKitchen();if(canReadKitchen()&&!fulfillmentLocks.size)void refresh({background:true});}
-  if(view!=='pos')stopPrintPolling();
-  if(view==='pos'&&active)void checkPrinter();
+  if(active)void checkPrinter();
  }
  function kitchenHasKeyboardFocus(){const focus=document.activeElement;return !!(focus?.matches?.(':focus-visible')&&$('kitchen-list').contains(focus));}
  function stopKitchenTick(){
@@ -873,8 +873,7 @@ async function startOperators() {
  document.addEventListener?.('visibilitychange',()=>{
   if(!document.hidden&&active&&(currentView!=='kitchen'||kitchenHasKeyboardFocus()))void pollTransferMonitor();
   if(document.hidden){stopKitchenTick();stopPrintPolling();}
-  else if(active&&currentView==='pos')void checkPrinter();
-  else if(canReadKitchen())void readKitchenInBackground();
+  else if(active){void checkPrinter();if(canReadKitchen())void readKitchenInBackground();}
  });
  function operatorMessage(){return currentView==='kitchen'?kitchenMessage:crmMessage;}
  function nextStage(order){
@@ -886,7 +885,7 @@ async function startOperators() {
  function comandaRows(order){return [el('h3','Garden Waffle'),el('p',remoteCashOrder(order)&&['whatsapp','instagram'].includes(order.source)?'COMANDA PRUEBA · '+labels[order.source].toUpperCase()+' · NO PREPARAR · '+checkoutLabels[order.checkoutStatus]+' '+money(order.total):order.checkoutStatus==='cash_due'?'EFECTIVO POR COBRAR · '+money(order.total):order.checkoutStatus==='cash_received'?'EFECTIVO RECIBIDO':isTransfer(order)?'TRANSFERENCIA VERIFICADA':order.stripeMode==='live'&&!order.privateStripeTrial?'COMANDA · PAGO CONFIRMADO STRIPE':'COMANDA SIMULADA · NO PREPARAR'),el('p','Folio: '+short(order.folio)),el('p',order.fulfillment==='delivery'?'ENTREGA A DOMICILIO':'RECOGER'),...(order.details?.lines??[]).map(l=>row(ticketLineLabel(l),'× '+l.quantity))];}
  const kitchenPrintLabels={queued:'Ticket pendiente de enviar',sending:'Enviando a la impresora',spooled:'Enviado a Windows. Verifica el papel.',review:'Revisa la impresora antes de reimprimir',manual:'Impresión manual seleccionada'};
  function showPrintConnection(state){
-  const messages={disabled:'Impresión automática desactivada. El botón Imprimir sigue disponible.',offline:'Conector de Windows sin conexión. Puedes imprimir manualmente.',connected:'Conector de Windows conectado.'};
+  const messages={disabled:'Impresión automática desactivada. El botón Imprimir sigue disponible.',offline:'Conector de Windows sin conexión. Consulta Pedidos aunque no salga papel.',queue_unavailable:'El conector responde, pero la cola de Windows no está lista.',unknown:'No se pudo verificar el estado de la comandera.',connected:'Conector de Windows conectado.'};
   if(messages[state]){printerConnection.textContent=messages[state];connectionLoaded=true;}
  }
  function showReceiptQueue(state){
@@ -896,24 +895,54 @@ async function startOperators() {
  function stopPrintPolling(){
   if(printPoll!==null){window.clearTimeout(printPoll);printPoll=null;}
  }
+ function paintPrintMonitor(state,{pending=0,review=0}={}){
+  if(!printMonitor)return;
+  const heading=state==='offline'?'Comandera sin conexión':state==='queue_unavailable'?'Windows no puede enviar a la comandera':
+   state==='unknown'?'No se pudo verificar la comandera':state==='disabled'?'Impresión automática desactivada':
+   review?'Hay comandas por revisar':pending?'Comandas pendientes':'Conector de comandera activo';
+  const queue=[pending?(pending===1?'1 comanda pendiente.':pending+' comandas pendientes.'):'',
+   review?(review===1?'1 comanda requiere revisión.':review+' comandas requieren revisión.'):''].filter(Boolean).join(' ');
+  const details=[queue,
+   state==='offline'||state==='queue_unavailable'||state==='unknown'||state==='disabled'?
+    'Consulta Pedidos y Cocina aunque no esté saliendo papel.':
+    review?'Comprueba si el papel salió antes de imprimir una copia.':
+    pending?'Verifica la cola antes de imprimir manualmente.':'Activo no significa que haya salido papel.'].filter(Boolean).join(' ');
+  printMonitor.hidden=false;printMonitor.setAttribute('data-state',state==='connected'&&!review&&!pending?'connected':'attention');
+  if(printMonitorTitle.textContent!==heading)printMonitorTitle.textContent=heading;
+  if(printMonitorDetail.textContent!==details)printMonitorDetail.textContent=details;
+  printMonitorOrders.hidden=state==='connected'&&!pending&&!review;
+ }
+ printMonitorOrders?.addEventListener('click',()=>{
+  for(const id of ['crm-search','crm-source','crm-pay','crm-stage'])$(id).value='';
+  switchView('crm');renderOrders();void refresh();
+ });
+ function schedulePrintPolling(delay){
+  if(active&&!document.hidden&&window.setTimeout&&printPoll===null){
+   printPoll=window.setTimeout(()=>{printPoll=null;return checkPrinter();},delay);
+  }
+ }
  async function checkPrinter(){
-  if(!active||currentView!=='pos'||document.hidden)return;
+  if(!active||document.hidden)return;
+  if(printReading){printRerun=true;return;}
   const epoch=version,folio=receiptOrder?.folio;
+  printReading=true;
+  let delay=5000;
   try{
-   const data=await api('/api/operators/printing'+(folio?'?folio='+encodeURIComponent(folio):''));
-   if(epoch!==version||folio!==receiptOrder?.folio||currentView!=='pos')return;
-   showPrintConnection(data.connection);
-   if(receiptOrder&&Object.hasOwn(data,'state')){receiptOrder.printStatus=data.state;showReceiptQueue(data.state);}
-   if(['connected','offline'].includes(data.connection)&&window.setTimeout&&printPoll===null&&!document.hidden){
-    printPoll=window.setTimeout(()=>{printPoll=null;return checkPrinter();},5000);
-   }
+   const data=await api('/api/operators/printing?monitor=1'+(folio?'&folio='+encodeURIComponent(folio):''));
+   if(epoch!==version)return;
+   const state=['disabled','offline','queue_unavailable','connected'].includes(data.connection)?data.connection:'unknown';
+   showPrintConnection(state);paintPrintMonitor(state,data);
+   if(receiptOrder&&folio===receiptOrder.folio&&Object.hasOwn(data,'state')){receiptOrder.printStatus=data.state;showReceiptQueue(data.state);}
+   if(state==='disabled')delay=20000;
   }catch(error){
    if(epoch!==version)return;
    if(error.status===401){handle(error,$('print-status'),epoch);return;}
-   if(!connectionLoaded)printerConnection.textContent='No se pudo consultar el conector de Windows.';
-   if(window.setTimeout&&printPoll===null&&currentView==='pos'&&!document.hidden){
-    printPoll=window.setTimeout(()=>{printPoll=null;return checkPrinter();},12000);
-   }
+   delay=12000;
+   showPrintConnection('unknown');paintPrintMonitor('unknown');
+  }finally{
+   printReading=false;
+   if(printRerun&&active){printRerun=false;void checkPrinter();}
+   else if(epoch===version)schedulePrintPolling(delay);
   }
  }
  function viewPosReceipt(order,reprint=false){

@@ -135,8 +135,9 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
  const auth=makeOperatorAuth({operatorKey,site});
  const attempts=new Map();
  const printOn=/^[a-f\d]{64}$/i.test(printToken);
- let printSeen=null;
- const printHealth=()=>!printOn?'disabled':printSeen!==null&&printNow()-printSeen<20000?'connected':'offline';
+ let printSeen=null,localPrinterState='offline';
+ const notePrintHeartbeat=state=>{localPrinterState=state;printSeen=printNow();};
+ const printHealth=()=>!printOn?'disabled':printSeen!==null&&printNow()-printSeen<20000?localPrinterState:'offline';
  const checkOps=req=>auth.check(req);
  const refunds=makeStripeRefunds({db,stripeKey,fetcher,stripeMode,privateStripeTrial});
  const stockStatus=o=>{const status=db.inventory.state(o.request_id);return status==='open'?'untracked':status;};
@@ -276,25 +277,31 @@ export function makeServer({db,operatorKey='',stripeKey='',webhookSecret='',site
   try{
    const p=new URL(req.url,'http://localhost').pathname,m=req.method;
    if(p.startsWith('/api/operators/')&&await auth.route({req,res,p,m,respond,jsonBody}))return;
-   if(m==='POST'&&['/api/print/claim','/api/print/finish'].includes(p)){
+   if(m==='POST'&&['/api/print/claim','/api/print/finish','/api/print/heartbeat'].includes(p)){
     if(!printOn)throw err(503,'Impresión automática no habilitada.');
     if(!same(req.headers.authorization,'Bearer '+printToken))throw err(401,'Acceso de impresora no autorizado.');
     if(p.endsWith('/claim')){
      const now=printNow(),job=db.zTransaction(()=>db.print.claim(now,printable,{allowInstagram:igPrintReady}));
-     printSeen=now;return respond(200,{job});
+     notePrintHeartbeat('connected');return respond(200,{job});
     }
     if(!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type']??''))throw err(415,'Se espera JSON.');
     const {body}=await jsonBody(req,512);
+    if(p==='/api/print/heartbeat'){
+     if(body?.status!=='queue_unavailable')throw err(400,'Estado de la comandera inválido.');
+     notePrintHeartbeat('queue_unavailable');return respond(200,{ok:true});
+    }
     if(typeof body?.folio!=='string'||typeof body?.lease!=='string'||!['spooled','review'].includes(body?.result))throw err(400,'Confirmación inválida.');
     if(!db.zTransaction(()=>db.print.finish(body.folio,body.lease,body.result,printNow())))throw err(409,'Este envío ya no está activo.');
     return respond(200,{ok:true});
    }
    if(m==='GET'&&p==='/api/operators/printing'){
     checkOps(req);
-    const folio=new URL(req.url,'http://localhost').searchParams.get('folio');
+    const params=new URL(req.url,'http://localhost').searchParams,folio=params.get('folio');
     if(folio!==null&&!/^[a-f\d-]{36}$/i.test(folio))throw err(400,'Folio inválido.');
     const order=folio&&db.folio(folio);
-    return respond(200,{connection:printHealth(),state:order?db.print.state(order.request_id,printNow()):null});
+    const now=printNow();
+    return respond(200,{connection:printHealth(),state:order?db.print.state(order.request_id,now):null,
+     ...(params.get('monitor')==='1'?db.print.monitor(now,{allowInstagram:igPrintReady,stripeMode}):{})});
    }
    const manualPrint=p.match(/^\/api\/operators\/orders\/([a-f\d-]{36})\/print-manual$/i);
    if(m==='POST'&&manualPrint){

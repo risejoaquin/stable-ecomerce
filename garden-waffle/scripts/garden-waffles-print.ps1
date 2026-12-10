@@ -33,7 +33,7 @@ function New-TicketDocument {
   } catch { $doc.Dispose(); throw }
 }
 function Write-Ticket([string]$Folio,[string[]]$Lines) {
-  if ($Lines.Length -lt 1 -or $Lines.Length -gt 24) { throw 'La comanda no tiene un formato valido.' }
+  if ($Lines.Length -lt 1 -or $Lines.Length -gt 96) { throw 'La comanda no tiene un formato valido.' }
   $state = @{Offset=0; Rows=@()}
   foreach ($line in $Lines) {
     if ($line.Length -gt 130 -or $line -match '[\p{Cc}\p{Cf}]') { throw 'Linea de comanda invalida.' }
@@ -85,8 +85,6 @@ if ($Calibration) {
   Write-Host 'Calibracion enviada a Windows. Confirma que salio completa.'
   exit
 }
-$initial = New-TicketDocument
-$initial.Dispose()
 $token = Read-Host -AsSecureString 'Token de la comandera'
 $tokenHandle = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($token)
 try { $raw = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($tokenHandle) } finally {
@@ -99,18 +97,90 @@ Remove-Variable raw
 function Invoke-Bridge([string]$Path,[string]$Body='{}') {
   Invoke-RestMethod -UseBasicParsing -Method Post -Uri ($Origin + '/api/print/' + $Path) -Headers $headers -TimeoutSec 12 -MaximumRedirection 0 -ContentType 'application/json' -Body $Body
 }
+function Get-QueueProblem {
+  try {
+    if ((Get-Service -Name Spooler).Status -ne 'Running') { return 'spooler_stopped' }
+  } catch { return 'spooler_unknown' }
+  try {
+    $probe = New-TicketDocument
+    $probe.Dispose()
+  } catch {
+    switch ($_.Exception.Message) {
+      'La cola no existe o Windows no puede usarla.' { return 'queue_invalid' }
+      'El formato solicitado no aparece en la cola.' { return 'paper_format' }
+      'Configura un rollo de 58 mm en las preferencias de esta cola o selecciona -PaperForm.' { return 'paper_format' }
+      default { return 'queue_invalid' }
+    }
+  }
+  # PrintManagement may not exist or the account may lack permission to read all jobs.
+  # The spooler and PrintDocument checks above still work in those cases.
+  if (Get-Command Get-Printer -ErrorAction SilentlyContinue) {
+    try {
+      $queues = @(Get-Printer -Name $Printer | Where-Object { $_.Name -eq $Printer })
+      if ($queues.Count -eq 1 -and [string]$queues[0].PrinterStatus -match '\b(Offline|NotAvailable|Error|PaperJam|PaperOut|PaperProblem|Paused|OutputBinFull|DoorOpen|UserIntervention|OutOfMemory)\b') {
+        return 'queue_status'
+      }
+    } catch {}
+  }
+  if (Get-Command Get-PrintJob -ErrorAction SilentlyContinue) {
+    try {
+      foreach ($queued in @(Get-PrintJob -PrinterName $Printer)) {
+        if ([string]$queued.JobStatus -match '\b(Error|Offline|PaperOut|UserIntervention|Blocked|Paused)\b') { return 'job_blocked' }
+      }
+    } catch {}
+  }
+  return $null
+}
+$warningAt = @{}
+function Show-BridgeWarning([string]$Key,[string]$Message) {
+  $now = [DateTimeOffset]::UtcNow
+  if (-not $warningAt.ContainsKey($Key) -or ($now - $warningAt[$Key]).TotalSeconds -ge 60) {
+    $warningAt[$Key] = $now
+    Write-Warning $Message
+  }
+}
+$problems = @{
+  spooler_stopped='El servicio Cola de impresion de Windows esta detenido.'
+  spooler_unknown='No se pudo consultar el servicio de impresion de Windows.'
+  queue_invalid='Windows no puede usar la cola configurada.'
+  paper_format='El formato de papel no es compatible. Revisa la configuracion de 58 mm de la cola.'
+  queue_status='Windows reporta que la impresora no esta lista; revisa cable, cola y papel.'
+  job_blocked='Windows tiene un trabajo bloqueado en esta cola; revisalo antes de reimprimir.'
+}
 $report = $null
+$queueWasDown = $false
+$remoteWasDown = $false
+$firstReady = $true
 Write-Host ('Conector abierto para ' + $Printer + '. Ctrl+C detiene el envio automatico.')
 do {
+  $phase = 'health'
   try {
+    # Do not claim another job until any previous result was acknowledged.
     if ($null -ne $report) {
+      $phase = 'finish'
       Invoke-Bridge 'finish' $report | Out-Null
       $report = $null
       if ($Once) { break }
     }
-    $printerCheck = New-TicketDocument
-    $printerCheck.Dispose()
+    $problem = Get-QueueProblem
+    if ($problem) {
+      $queueWasDown = $true
+      Show-BridgeWarning ('queue_'+$problem) ($problems[$problem] + ' No se tomaran comandas. Se revisara de nuevo automaticamente.')
+      $phase = 'heartbeat'
+      Invoke-Bridge 'heartbeat' '{"status":"queue_unavailable"}' | Out-Null
+      if ($remoteWasDown) { Write-Host 'Conexion con el sitio recuperada; la cola local sigue fuera de servicio.'; $warningAt.Remove('remote'); $remoteWasDown = $false }
+      if ($Once) { $phase = 'health'; throw 'Cola de Windows no disponible.' }
+      Start-Sleep -Seconds 12
+      continue
+    }
+    $phase = 'claim'
     $response = Invoke-Bridge 'claim'
+    if ($firstReady -or $remoteWasDown -or $queueWasDown) {
+      Write-Host 'Sitio y cola de Windows disponibles. Envio automatico activo.'
+      $firstReady = $false; $remoteWasDown = $false; $queueWasDown = $false
+      $warningAt.Clear()
+    }
+    $phase = 'ticket'
     $job = $response.job
     if ($null -ne $job) {
       $folio = [string]$job.folio
@@ -121,13 +191,14 @@ do {
       try {
         Write-Ticket $folio ([string[]]$job.lines)
         $result = 'spooled'
-        Write-Host ('Enviado a Windows: ' + $folio.Substring(0,8))
+        Write-Host ('Enviado a Windows: ' + $folio.Substring(0,8) + ' (no confirma salida en papel).')
       } catch {
-        Write-Warning ('Revisa la cola y el papel antes de reimprimir el folio ' + $folio.Substring(0,8))
+        Write-Warning ('Comanda ' + $folio.Substring(0,8) + ' requiere revision. Revisa papel y cola antes de reimprimir.')
       }
-      # Hold only the acknowledgment in memory. On network errors retry the ACK,
-      # never write the same ticket again. If the process exits, the lease goes to review.
+      # Keep only the acknowledgment. Network errors must never repeat Write-Ticket.
+      # If this process exits before acknowledgement, the lease goes to review.
       $report = @{folio=$folio;lease=$lease;result=$result} | ConvertTo-Json -Compress
+      $phase = 'finish'
       Invoke-Bridge 'finish' $report | Out-Null
       $report = $null
     }
@@ -135,12 +206,18 @@ do {
     Start-Sleep -Seconds 4
   } catch {
     $code = if ($_.Exception -is [System.Net.WebException] -and $_.Exception.Response) { [int]$_.Exception.Response.StatusCode } else { 0 }
-    if ($code -in 401,503) { throw 'El servidor no autorizo el conector. Revisa sitio, token y configuracion.' }
-    if ($code -eq 409 -and $null -ne $report) {
+    if ($code -in 401,403) { throw 'El sitio rechazo el token de la comandera. Verifica que uses el token de este sitio y vuelve a iniciar el conector.' }
+    if ($code -eq 409 -and $phase -eq 'finish' -and $null -ne $report) {
       $report = $null
-      Write-Warning 'El envio ya no esta activo. Revisa la cola antes de reimprimir.'
-    } else { Write-Warning 'Conector pausado por red o cola no disponible. Se reintentara sin volver a enviar tickets ya procesados.' }
-    if ($Once) { throw 'No se completo el ciclo de la comandera.' }
+      Write-Warning 'El resultado de este envio ya no esta activo. Revisa la cola y el papel antes de reimprimir.'
+    } elseif ($phase -in 'claim','finish','heartbeat') {
+      $remoteWasDown = $true
+      if ($code) { Show-BridgeWarning 'remote' ('El sitio no acepto la solicitud de la comandera (HTTP ' + $code + '). Se reintentara automaticamente.') }
+      else { Show-BridgeWarning 'remote' 'No se pudo conectar con el sitio. Revisa la red o la direccion HTTPS; se reintentara automaticamente.' }
+    } elseif ($phase -eq 'ticket') {
+      Show-BridgeWarning 'ticket' 'Se recibio un formato de comanda no valido. No se imprimio; revisa el folio en Caja antes de reimprimir.'
+    }
+    if ($Once) { throw 'No se completo el ciclo de la comandera. Revisa el aviso anterior.' }
     Start-Sleep -Seconds 12
   }
 } while ($true)

@@ -418,7 +418,7 @@ test('Cocina refresca las comandas visibles sin imprimir y se detiene al salir',
   if(path==='/api/catalog')return {catalog,stripe:false};
   if(path==='/api/operators/orders'){checks++;return {orders};}
   return {authenticated:true};
- },{window:{setTimeout(fn,ms){if(ms===10000)return 'transfer-monitor';assert.equal(ms,15000);timers.set(++token,fn);return token;},clearTimeout(id){timers.delete(id);},print(){prints++;}}});
+ },{window:{setTimeout(fn,ms){if(ms!==15000)return 'other-monitor';assert.equal(ms,15000);timers.set(++token,fn);return token;},clearTimeout(id){timers.delete(id);},print(){prints++;}}});
  assert.equal(checks,1);assert.equal(timers.size,0);
  await f.get('view-kitchen').fire('click');
  await new Promise(setImmediate);
@@ -444,7 +444,7 @@ test('Cocina reanuda al volver a la pestaña, conserva la cola sin red y limpia 
   if(path==='/api/operators/orders'){checks++;return response??{orders};}
   return {authenticated:true};
  },{document:{hidden:false,addEventListener:(name,fn)=>listeners.set(name,fn)},window:{
-  setTimeout(fn,ms){if(ms===10000)return 'transfer-monitor';timers.set(++token,fn);return token;},clearTimeout(id){timers.delete(id);}
+  setTimeout(fn,ms){if(ms!==15000)return 'other-monitor';timers.set(++token,fn);return token;},clearTimeout(id){timers.delete(id);}
  }});
  const visibility=async hidden=>{f.document.hidden=hidden;listeners.get('visibilitychange')();await new Promise(setImmediate);};
  await f.get('view-kitchen').fire('click');
@@ -915,4 +915,40 @@ test('Caja aplica toppings compatibles también a varias piezas, conserva varian
  assert.ok(bodies[1].items.some(({id,quantity,toppings})=>id==='fresa'&&quantity===2&&toppings?.[0]==='topping_chocolate'));
  assert.ok(bodies[1].items.some(({id,quantity,toppings})=>id==='fresa'&&quantity===1&&!toppings));
  assert.match(get('ticket').text().join(' '),/Fresa y crema \+ Chocolate × 2/);
+});
+
+test('la alerta de la comandera sigue visible en Cocina, Menú e Inventario; conserva acceso a pedidos',async()=>{
+ const timers=new Map(); let n=0;
+ let monitor={connection:'offline',pending:2,review:1};
+ const page=await pilotPage('pos','',(path)=>{
+  if(path==='/api/catalog')return {catalog,stripe:false};
+  if(path.startsWith('/api/operators/printing'))return monitor;
+  if(path==='/api/operators/orders')return {orders:[]};
+  if(path==='/api/operators/menu')return {catalog};
+  if(path==='/api/operators/inventory')return {ingredients:[],products:[],movements:[]};
+  return {authenticated:true};
+ },{window:{setTimeout(fn,ms){timers.set(++n,{fn,ms});return n;},clearTimeout(id){timers.delete(id);}}});
+ const turn=()=>new Promise(setImmediate);
+ await turn();
+ assert.equal(page.get('print-monitor').hidden,false);
+ assert.match(page.get('print-monitor-title').textContent,/sin conexión/);
+ assert.match(page.get('print-monitor-detail').textContent,/2 comandas pendientes.*1 comanda requiere revisión/);
+ await page.get('view-kitchen').fire('click');await turn();
+ assert.match(page.get('print-monitor-title').textContent,/sin conexión/);
+ monitor={connection:'queue_unavailable',pending:2,review:0};
+ await page.get('view-menu').fire('click');await turn();
+ assert.match(page.get('print-monitor-title').textContent,/Windows no puede/);
+ monitor={connection:'connected',pending:0,review:1};
+ await page.get('view-inventory').fire('click');await turn();
+ assert.match(page.get('print-monitor-title').textContent,/comandas por revisar/);
+ assert.equal(page.get('print-monitor-orders').hidden,false);
+ page.get('crm-source').value='web';
+ await page.get('print-monitor-orders').fire('click');await turn();
+ assert.equal(page.get('crm').hidden,false);
+ assert.equal(page.get('crm-source').value,'');
+ monitor={connection:'connected',pending:0,review:0};
+ const tick=[...timers].find(([,timer])=>timer.ms===5000);assert.ok(tick);
+ timers.delete(tick[0]);await tick[1].fn();await turn();
+ assert.match(page.get('print-monitor-title').textContent,/activo/);
+ assert.equal(page.get('print-monitor-orders').hidden,true);
 });
