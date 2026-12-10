@@ -209,3 +209,9 @@ body[data-page="pos"] .operator{font-variant-numeric:tabular-nums}
 .transfer-review input{width:100%;min-width:0}
 .transfer-actions{display:flex;flex-wrap:wrap;gap:.5rem}
 .transfer-receipt{display:block;max-inline-size:100%;max-block-size:60vh;object-fit:contain}
+
+/* Avisos operativos visibles sin abrir la vista de pedidos. */
+.ops-transfer-monitor{display:flex;flex-wrap:wrap;gap:.5rem .75rem;align-items:center;margin:.75rem 0;padding:.65rem .8rem;border:1px solid #ddcabe;border-radius:.5rem}
+.ops-transfer-monitor:has(#transfer-monitor-open:not([hidden])){background:#fff0d7;border-color:#976642;color:#683618}
+#transfer-monitor-status{flex:1 1 12rem;margin:0;font-size:.875rem;font-weight:650}
+.ops-transfer-monitor button{min-height:44px}

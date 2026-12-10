@@ -545,6 +545,90 @@ async function startOperators() {
  const transferLabels={needsReceipt:'Transferencia · requiere cotejo',pendingReview:'Transferencia · requiere cotejo',approved:'Transferencia verificada',rejected:'Transferencia rechazada'};
  const isTransfer=o=>o.source==='instagram'&&(o.paymentMethod==='transfer'||o.transferReview!=null);
  const transferHeld=o=>isTransfer(o)&&(o.transferReview?.status!=='approved'||o.payment!=='paid');
+ const transferStatus=$('transfer-monitor-status'),transferOpen=$('transfer-monitor-open'),transferSound=$('transfer-monitor-sound');
+ const AudioEngine=window.AudioContext??window.webkitAudioContext;
+ let transferTimer=null,transferReading=false,transferSnapshot=null,pendingTransfers=[],transferAudio=null,soundBusy=false,transferReadId=0,transferAppliedId=0;
+ if(!AudioEngine)transferSound.hidden=true;
+ function tone(){
+  if(transferAudio?.state!=='running')return false;
+  try{
+   const audio=transferAudio,now=audio.currentTime;
+   for(const [offset,frequency] of [[0,740],[.18,988]]){
+    const start=now+offset,osc=audio.createOscillator(),gain=audio.createGain();
+    osc.frequency.value=frequency;osc.connect(gain);gain.connect(audio.destination);
+    gain.gain.setValueAtTime(.001,start);gain.gain.exponentialRampToValueAtTime(.16,start+.02);
+    gain.gain.exponentialRampToValueAtTime(.001,start+.15);
+    osc.addEventListener('ended',()=>{osc.disconnect();gain.disconnect();},{once:true});
+    osc.start(start);osc.stop(start+.16);
+   }
+   return true;
+  }catch{return false;}
+ }
+ function soundState(enabled){
+  transferSound.setAttribute('aria-pressed',String(enabled));
+  transferSound.textContent=enabled?'Silenciar avisos':'Activar sonido';
+ }
+ transferSound.addEventListener('click',async()=>{
+  if(!active||!AudioEngine||soundBusy)return;
+  if(transferSound.getAttribute('aria-pressed')==='true'){soundState(false);return;}
+  const epoch=version;
+  soundBusy=true;
+  try{
+   transferAudio??=new AudioEngine();
+   await transferAudio.resume();
+   if(active&&epoch===version)soundState(tone());
+  }catch{if(epoch===version)soundState(false);}
+  finally{soundBusy=false;}
+ });
+ function resetTransferMonitor(){
+  if(transferTimer!==null)window.clearTimeout(transferTimer);
+  transferTimer=null;transferSnapshot=null;pendingTransfers=[];
+  transferOpen.hidden=true;transferStatus.textContent='Consultando transferencias…';
+  soundState(false);
+  if(transferAudio){const audio=transferAudio;transferAudio=null;void audio.close?.().catch(()=>{});}
+ }
+ function showTransferMonitor(snapshot){
+  const pending=snapshot.filter(o=>isTransfer(o)&&o.payment==='unpaid'&&['needsReceipt','pendingReview'].includes(o.transferReview?.status));
+  const next=new Map(pending.map(o=>[o.folio,o.transferReview.receiptVersion??'']));
+  const arrived=transferSnapshot&&pending.some(o=>!transferSnapshot.has(o.folio)||
+   (o.transferReview.notReflectedAt&&next.get(o.folio)&&next.get(o.folio)!==transferSnapshot.get(o.folio)));
+  const n=pending.length,message=n===1?'1 transferencia por comprobar':n>1?n+' transferencias por comprobar':'Sin transferencias por comprobar';
+  transferSnapshot=next;pendingTransfers=pending;
+  if(transferStatus.textContent!==message)transferStatus.textContent=message;
+  transferOpen.hidden=!n;
+  if(arrived&&transferSound.getAttribute('aria-pressed')==='true'&&!tone())soundState(false);
+ }
+ function scheduleTransferMonitor(){
+  if(!active||transferReading||transferTimer!==null||!window.setTimeout)return;
+  transferTimer=window.setTimeout(()=>{transferTimer=null;return pollTransferMonitor();},10000);
+ }
+ async function pollTransferMonitor(){
+  if(!active||transferReading)return;
+  if(transferTimer!==null){window.clearTimeout(transferTimer);transferTimer=null;}
+  if(loading){scheduleTransferMonitor();return;}
+  const epoch=version,revision=orderRevision,readId=++transferReadId;transferReading=true;
+  try{
+   const result=await api('/api/operators/orders');
+   if(active&&epoch===version&&revision===orderRevision&&readId>transferAppliedId){transferAppliedId=readId;showTransferMonitor(result.orders);}
+  }catch(error){
+   if(active&&epoch===version&&readId>transferAppliedId){
+    if(error.status===401)handle(error,transferStatus,epoch);
+    else transferStatus.textContent=pendingTransfers.length?'Último dato: '+pendingTransfers.length+' por comprobar. No se pudo actualizar.':'No se pudieron actualizar las transferencias. Se reintentará.';
+   }
+  }finally{transferReading=false;scheduleTransferMonitor();}
+ }
+ transferOpen.addEventListener('click',async()=>{
+  if(!active)return;
+  await pollTransferMonitor();
+  if(!active||!pendingTransfers.length)return;
+  const order=pendingTransfers[0];
+  switchView('crm');selected=order.folio;
+  const index=orders.findIndex(o=>o.folio===order.folio);
+  if(index===-1)orders=[order,...orders];
+  else orders[index]=order;
+  if(!shownOrders().some(o=>o.folio===order.folio))for(const id of ['crm-search','crm-source','crm-pay','crm-stage'])$(id).value='';
+  renderOrders();
+ });
  const remoteCashOrder=o=>['web','whatsapp','instagram'].includes(o.source)&&o.payment==='cash'&&['cash_due','cash_received'].includes(o.checkoutStatus);
  const paymentLabel=o=>isTransfer(o)?(transferLabels[o.transferReview?.status]??'Transferencia · en espera'):(o.source==='web'||remoteCashOrder(o))&&checkoutLabels[o.checkoutStatus]?checkoutLabels[o.checkoutStatus]:(payments[o.payment]??o.payment);
  const date=v=>new Date(v).toLocaleString('es-MX',{timeZone:'America/Hermosillo',dateStyle:'medium',timeStyle:'short'});
@@ -557,7 +641,7 @@ async function startOperators() {
   active=next;version++;
   login.hidden=next;panel.hidden=!next;authMessage.textContent=message;authMessage.hidden=!message;
   if(!next){
-   resetRegister();
+   resetRegister();resetTransferMonitor();
    stopPrintPolling();receiptOrder=null;connectionLoaded=false;printerConnection.textContent='Consultando la impresión automática…';receiptQueue.hidden=true;
    closeMenuEditor({restore:false});menuList.replaceChildren();menuRows.clear();menuMessage.textContent='';
    shopState=null;shopToggle.hidden=true;shopStatus.removeAttribute('data-state');shopStatus.textContent='Consultando pedidos web…';$('kitchen-sync').textContent='Sin actualización confirmada.';if(cashToday){cashToday.hidden=true;cashToday.textContent='';}
@@ -569,7 +653,7 @@ async function startOperators() {
    $('key').value='';orders=[];selected=null;posCart.clear();posRetry=null;refundAttempts.clear();transferIntents.clear();renderOrders();renderSale();
    $('ticket').hidden=true;$('ticket').replaceChildren();$('print-receipt').replaceChildren();$('print-receipt').hidden=true;$('print-status').textContent='';cash.value='';
    posMessage.textContent='';crmMessage.textContent='';
-  }
+  }else scheduleTransferMonitor();
  }
  function handle(error,target,epoch=version){
   if(epoch!==version)return;
@@ -603,6 +687,7 @@ async function startOperators() {
   kitchenTick=window.setTimeout(()=>{kitchenTick=null;return readKitchenInBackground();},15000);
  }
  document.addEventListener?.('visibilitychange',()=>{
+  if(!document.hidden&&active&&(currentView!=='kitchen'||kitchenHasKeyboardFocus()))void pollTransferMonitor();
   if(document.hidden){stopKitchenTick();stopPrintPolling();}
   else if(active&&currentView==='pos')void checkPrinter();
   else if(canReadKitchen())void readKitchenInBackground();
@@ -917,6 +1002,7 @@ async function startOperators() {
    const oldUpdate=prior.fulfillmentUpdatedAt;
    if(oldUpdate&&oldUpdate>(order.fulfillmentUpdatedAt??''))order={...order,fulfillmentStatus:prior.fulfillmentStatus,fulfillmentUpdatedAt:oldUpdate};
    orders[index]=order;orderRevision++;
+   if(transferSnapshot?.has(order.folio))showTransferMonitor(pendingTransfers.map(o=>o.folio===order.folio?order:o));
   }
  }
  async function updateFulfillment(order,status,control){
@@ -1146,10 +1232,11 @@ async function startOperators() {
  }
  async function refresh({background=false}={}) {
   if(!active||loading)return;
-  const epoch=version,revision=orderRevision;if(!background)void refreshOperatorSummary(epoch);loading=true;reload.disabled=true;$('kitchen-refresh').disabled=true;
+  const epoch=version,revision=orderRevision,readId=++transferReadId;if(!background)void refreshOperatorSummary(epoch);loading=true;reload.disabled=true;$('kitchen-refresh').disabled=true;
   try {
    const data=await api('/api/operators/orders');
    if(epoch!==version||revision!==orderRevision)return;
+   if(readId>transferAppliedId){transferAppliedId=readId;showTransferMonitor(data.orders);}
    if(background&&(currentView!=='kitchen'||document.hidden||fulfillmentLocks.size||kitchenHasKeyboardFocus()))return;
    $('kitchen-sync').textContent='Última actualización: '+new Date().toLocaleTimeString('es-MX',{hour:'2-digit',minute:'2-digit',second:'2-digit',timeZone:'America/Hermosillo'});
    if(background&&JSON.stringify(data.orders)===JSON.stringify(orders)){

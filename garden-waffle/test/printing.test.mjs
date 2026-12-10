@@ -417,7 +417,7 @@ test('Cocina refresca las comandas visibles sin imprimir y se detiene al salir',
   if(path==='/api/catalog')return {catalog,stripe:false};
   if(path==='/api/operators/orders'){checks++;return {orders};}
   return {authenticated:true};
- },{window:{setTimeout(fn,ms){assert.equal(ms,15000);timers.set(++token,fn);return token;},clearTimeout(id){timers.delete(id);},print(){prints++;}}});
+ },{window:{setTimeout(fn,ms){if(ms===10000)return 'transfer-monitor';assert.equal(ms,15000);timers.set(++token,fn);return token;},clearTimeout(id){timers.delete(id);},print(){prints++;}}});
  assert.equal(checks,1);assert.equal(timers.size,0);
  await f.get('view-kitchen').fire('click');
  await new Promise(setImmediate);
@@ -443,7 +443,7 @@ test('Cocina reanuda al volver a la pestaña, conserva la cola sin red y limpia 
   if(path==='/api/operators/orders'){checks++;return response??{orders};}
   return {authenticated:true};
  },{document:{hidden:false,addEventListener:(name,fn)=>listeners.set(name,fn)},window:{
-  setTimeout(fn){timers.set(++token,fn);return token;},clearTimeout(id){timers.delete(id);}
+  setTimeout(fn,ms){if(ms===10000)return 'transfer-monitor';timers.set(++token,fn);return token;},clearTimeout(id){timers.delete(id);}
  }});
  const visibility=async hidden=>{f.document.hidden=hidden;listeners.get('visibilitychange')();await new Promise(setImmediate);};
  await f.get('view-kitchen').fire('click');
@@ -773,4 +773,50 @@ test('Transferencia IG: sin imagen, registra no reflejada y luego confirma sin l
  await find('Confirmar transferencia').fire('click');
  assert.equal(calls[1].decision,'approve');assert.equal(calls[1].receiptVersion,null);
  assert.ok(find('Marcar en preparación'));
+});
+
+test('Caja avisa y suena sin recargar; abre el folio sin aprobar ni imprimir',async()=>{
+ const timers=new Map();let timerId=0,beeps=0,printed=0,denied=false;
+ const transfer=(folio,transferReview={status:'needsReceipt'})=>({folio,source:'instagram',payment:'unpaid',paymentMethod:'transfer',fulfillment:'pickup',fulfillmentStatus:'awaiting_payment',created:'2026-12-10T01:00:00Z',total:10500,transferReview,details:{lines:[{name:'Chicken Waffle',quantity:1}]}});
+ const old=transfer('00000000-2222-4000-8888-0123456789ab');
+ const incoming=transfer('aabbccdd-2222-4000-8888-0123456789ab');
+ let snapshot=[old];
+ class AudioContext{
+  constructor(){this.state='suspended';this.currentTime=0;}
+  async resume(){if(denied)throw Error('not allowed');this.state='running';}
+  async close(){this.state='closed';}
+  createOscillator(){return {frequency:{},connect(){},addEventListener(){},start(){beeps++;},stop(){}};}
+  createGain(){return {connect(){},gain:{setValueAtTime(){},exponentialRampToValueAtTime(){}}};}
+ }
+ const page=await pilotPage('pos','',(path,options)=>{
+  if(path==='/api/catalog')return {catalog};
+  if(path==='/api/operators/session')return {authenticated:true};
+  if(path==='/api/operators/orders'){assert.equal(options.method,'GET');return {orders:snapshot};}
+  if(path==='/api/operators/logout')return {ok:true};
+  return {};
+ },{window:{AudioContext,print(){printed++;},setTimeout(fn,ms){timers.set(++timerId,{fn,ms});return timerId;},clearTimeout(id){timers.delete(id);}}});
+ const {get,requests}=page,tick=async()=>{const [id,{fn}]=[...timers].find(([,x])=>x.ms===10000);timers.delete(id);await fn();};
+ assert.match(get('transfer-monitor-status').textContent,/1 transferencia por comprobar/);
+ assert.equal(beeps,0);
+ denied=true;await get('transfer-monitor-sound').fire('click');assert.equal(beeps,0);
+ denied=false;await get('transfer-monitor-sound').fire('click');assert.equal(beeps,2);
+ snapshot=[incoming,old];await tick();
+ assert.match(get('transfer-monitor-status').textContent,/2 transferencias por comprobar/);
+ assert.equal(get('panel-pos').hidden,false);assert.equal(beeps,4);
+ await tick();assert.equal(beeps,4);
+ const proof={status:'pendingReview',hasReceipt:true,receiptVersion:'receipt-1'};
+ snapshot=[{...incoming,transferReview:proof},old];await tick();assert.equal(beeps,4);
+ const rejected={...proof,notReflectedAt:123};
+ snapshot=[{...incoming,transferReview:rejected},old];await tick();assert.equal(beeps,4);
+ snapshot=[{...incoming,transferReview:{...rejected,receiptVersion:'receipt-2'}},old];await tick();assert.equal(beeps,6);
+ get('crm-search').value='filtro que no coincide';
+ await get('transfer-monitor-open').fire('click');
+ assert.equal(get('order-detail').open,true);
+ assert.match(get('order-detail').text().join(' '),/AABBCCDD.*Cotejo de transferencia/);
+ assert.equal(printed,0);
+ assert.ok(!requests.some(path=>/transfer-review|print-manual|fulfillment/.test(path)));
+ snapshot=[{...incoming,payment:'paid',transferReview:{status:'approved'}}];await tick();
+ assert.equal(get('transfer-monitor-open').hidden,true);assert.equal(beeps,6);
+ await get('sign-out').fire('click');
+ assert.equal(get('operator-panel').hidden,true);assert.equal([...timers.values()].some(x=>x.ms===10000),false);
 });
