@@ -5,9 +5,6 @@ on:
     branches: [feat/garden-waffle, main]
   pull_request:
     branches: [feat/garden-waffle, main]
-    paths:
-      - 'garden-waffle/**'
-      - '.github/workflows/garden-waffle.yml'
 
 permissions:
   contents: read
