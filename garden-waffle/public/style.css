@@ -215,3 +215,22 @@ body[data-page="pos"] .operator{font-variant-numeric:tabular-nums}
 .ops-transfer-monitor:has(#transfer-monitor-open:not([hidden])){background:#fff0d7;border-color:#976642;color:#683618}
 #transfer-monitor-status{flex:1 1 12rem;margin:0;font-size:.875rem;font-weight:650}
 .ops-transfer-monitor button{min-height:44px}
+
+/* Storefront: keep modifiers in the line they belong to and show their live price. */
+.topping-dialog{border:1px solid var(--line,#ddd);border-radius:1.2rem;padding:clamp(1rem,4vw,1.7rem);width:min(calc(100% - 1.5rem),32rem);box-sizing:border-box;max-height:calc(100dvh - 1.5rem);overflow:auto;color:inherit;background:var(--paper,#fffaf2);box-shadow:0 1.25rem 4rem #17181155}
+.topping-dialog::backdrop{background:#1f241dcc}
+.topping-head,.topping-footer{display:flex;justify-content:space-between;align-items:center;gap:1rem}
+.topping-head h2,.topping-head p,.topping-footer p{margin:.25rem 0}
+.topping-fieldset{min-width:0;margin:1rem 0 .5rem;padding:.65rem .75rem;border:1px solid var(--line,#ddd);border-radius:.8rem}
+.topping-fieldset legend{font-weight:700;padding:0 .3rem}
+.topping-choice{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:.65rem;min-height:44px;padding:.45rem .2rem;margin:0}
+.topping-choice+.topping-choice{border-top:1px solid var(--line,#ddd)}
+.topping-choice input{margin:0;width:1.2rem;height:1.2rem;accent-color:var(--green,#37523a)}
+.topping-choice small,.cart-modifiers{display:block;font-size:.84rem;line-height:1.35;font-weight:500}
+.topping-choice input:checked+span{font-weight:750}
+.topping-choice input:disabled+span{color:#605c54}
+.topping-footer{border-top:1px solid var(--line,#ddd);padding-top:.8rem}
+.topping-footer strong{display:block;font-size:1.15rem;font-variant-numeric:tabular-nums}
+.cart-edit{display:block;padding:.4rem 0;min-height:36px;font-size:.84rem;text-align:left}
+.visually-hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+@media(max-width:360px){.topping-head,.topping-footer{gap:.5rem}.topping-footer .btn{padding:.65rem}.topping-fieldset{padding:.45rem}}
