@@ -1,0 +1,66 @@
+name: Audit history before publishing
+on:
+  push:
+    branches: ['audit/publicacion-main-20261210']
+    paths: ['.github/workflows/audit-publication.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Mirror every advertised Git ref
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          target="$RUNNER_TEMP/audit.git"
+          header=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          remote="https://github.com/$GITHUB_REPOSITORY.git"
+          git -c "http.extraHeader=AUTHORIZATION: basic $header" clone --quiet --mirror "$remote" "$target"
+          git -c "http.extraHeader=AUTHORIZATION: basic $header" ls-remote --refs "$remote" | LC_ALL=C sort > "$RUNNER_TEMP/expected-refs"
+          git -C "$target" for-each-ref --format='%(objectname)%09%(refname)' | LC_ALL=C sort > "$RUNNER_TEMP/actual-refs"
+          cmp -s "$RUNNER_TEMP/expected-refs" "$RUNNER_TEMP/actual-refs" || { echo "Remote/local refs differ; no result."; exit 1; }
+          test "$(git -C "$target" rev-parse --is-shallow-repository)" = false
+          git -C "$target" fsck --no-progress --connectivity-only >/dev/null
+          echo "Matched refs: $(wc -l < "$RUNNER_TEMP/actual-refs")"
+          echo "Reachable commits: $(git -C "$target" rev-list --all --count)"
+      - name: Scan reachable Git history without disclosing values
+        shell: bash
+        run: |
+          set -euo pipefail
+          image="ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f"
+          docker pull --quiet "$image" >/dev/null
+          log="$RUNNER_TEMP/scanner.log"
+          rc=0
+          docker run --rm --network none -v "$RUNNER_TEMP/audit.git:/repo:ro" -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/repo "$image" git --log-opts="--all --full-history" --redact=100 --exit-code=42 /repo >"$log" 2>&1 || rc=$?
+          if [ "$rc" -eq 42 ]; then
+            grep -E 'leaks found: [0-9]+' "$log" | sed -E 's/.*(leaks found: [0-9]+).*/\1/' || true
+            echo "Credential candidates found; publication must remain blocked."
+            exit 42
+          elif [ "$rc" -ne 0 ]; then
+            echo "Scanner did not finish; code $rc. Publication must remain blocked."
+            exit "$rc"
+          fi
+          echo "Gitleaks: no credential candidates in scanned Git history."
+      - name: Flag files needing a private content review
+        shell: bash
+        run: |
+          set -euo pipefail
+          git -C "$RUNNER_TEMP/audit.git" log --all --full-history --format= --name-only -z > "$RUNNER_TEMP/audit-paths"
+          python3 - "$RUNNER_TEMP/audit-paths" <<'PY'
+          import pathlib, re, sys
+          data=pathlib.Path(sys.argv[1]).read_bytes()
+          paths=set(x.strip() for x in data.decode("utf-8","replace").split("\0") if x.strip())
+          checks={
+              "environment files": re.compile(r"(^|/)\.env($|\.(?!example$|sample$|template$|dist$))",re.I),
+              "key material": re.compile(r"\.(pem|pfx|p12|key|keystore|kdbx)$",re.I),
+              "database, backups, and tabular files": re.compile(r"\.(sqlite[3]?|db|dump|bak|csv|xlsx?)$",re.I),
+              "documents and archives": re.compile(r"\.(pdf|docx?|zip|7z|tar|gz)$",re.I),
+          }
+          print("Historical paths checked:",len(paths))
+          for category,pattern in checks.items():
+              print(category+":",sum(bool(pattern.search(p)) for p in paths))
+          PY
