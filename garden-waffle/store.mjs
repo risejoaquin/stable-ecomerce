@@ -5,6 +5,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import {createTransferReview,attachTransferReceipt,decideTransferReview,transferReviewSummary} from './transfer-review.mjs';
 import {catalog as baseCatalog,quote,validRequestId} from './domain.mjs';
 import {kitchenPrintSchema,makeKitchenPrint} from './kitchen-print.mjs';
+import {allowedToppings,toppingCatalog,suggestedRecipe} from './waffle-recipes.mjs';
 import {inventorySchema,makeInventory} from './inventory.mjs';
 import {cashReconciliationSchema,makeCashRegister} from './cash-reconciliation.mjs';
 const ordersDefinition=name=>`CREATE TABLE ${name}(
@@ -89,7 +90,7 @@ function migrateWhatsAppSource(db){
  } catch(error){db.exec('ROLLBACK');throw error;}
  finally{db.exec('PRAGMA foreign_keys=ON');}
 }
-export function openStore(path,{pickupChocolateCents=0}={}){
+export function openStore(path,{pickupChocolateCents=0,curatedRecipes=false}={}){
  const pickupChocolate=Number.isSafeInteger(pickupChocolateCents)&&pickupChocolateCents>=1000&&pickupChocolateCents<=1000000
   ?{id:'chocolate_recoger',name:'Chocolate',title:'Chocolate',description:'Porción de chocolate. Disponible para recoger.',tag:'Extra',kind:'topping',pickupOnly:true,hidden:false,color:'berry',cents:pickupChocolateCents}:null;
  if(path!==':memory:')mkdirSync(dirname(path),{recursive:true});
@@ -171,14 +172,15 @@ export function openStore(path,{pickupChocolateCents=0}={}){
    ON CONFLICT(sku) DO UPDATE SET title=excluded.title,description=excluded.description,tag=excluded.tag,kind=excluded.kind,hidden=excluded.hidden`);
  const allProducts=()=>{
   const catalog=new Map(baseCatalog.map(p=>[p.id,{...p,kind:'waffle',hidden:false}]));
+  if(curatedRecipes)for(const extra of toppingCatalog)catalog.set(extra.id,extra);
   if(pickupChocolate)catalog.set(pickupChocolate.id,pickupChocolate);
   for(const row of detailRows.all()){
    const {sku:id,title,description,tag,kind,hidden}=row;
    catalog.set(id,{...catalog.get(id),id,name:title,title,description,tag,kind,hidden:!!hidden,color:catalog.get(id)?.color??'berry'});
   }
-  return [...catalog.values()];
+  return [...catalog.values()].map(p=>curatedRecipes&&p.kind==='waffle'?{...p,allowedToppings:allowedToppings(p.id)}:p);
  };
- const inventory=makeInventory(db,allProducts);
+ const inventory=makeInventory(db,allProducts,curatedRecipes?suggestedRecipe:()=>[]);
  const catalog=()=>allProducts().map(p=>{
   const row=options.get(p.id),stock=inventory.availability(p.id),paused=row?.paused===1;
   return {...p,cents:row?.cents??p.cents,paused,available:paused||p.hidden?0:stock,revision:row?.revision??0};

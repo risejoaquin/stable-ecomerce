@@ -5,6 +5,7 @@ import {runInNewContext} from 'node:vm';
 import {createHmac,randomUUID,webcrypto} from 'node:crypto';
 import {makeServer} from '../server.mjs';
 import {openStore} from '../store.mjs';
+import {suggestedRecipe} from '../waffle-recipes.mjs';
 
 class Node {
  constructor(tag='div'){this.tag=tag;this.tagName=tag;this.value='';this.children=[];this.handlers=new Map();this.textContent='';this.dataset={};this.checked=false;}
@@ -24,13 +25,12 @@ class Node {
 }
 test('web con toppings: selección real de la app, checkout, webhook, receta agregada y comanda única',async t=>{
  const site='https://garden.example',account='acct_toppings_fixture',secret='whsec_toppings_fixture',token='d'.repeat(64);
- const db=openStore(':memory:',{pickupChocolateCents:1200});let session;let postCount=0;
- for(const [id,name,quantity] of [['mix','Mezcla de prueba',400],['cocoa','Chocolate de prueba',100]]){
-  db.inventory.setupIngredient({id,name,unit:'g'});
-  db.inventory.movement({requestId:randomUUID(),ingredientId:id,kind:'receipt',quantity});
+ const db=openStore(':memory:',{pickupChocolateCents:1200,curatedRecipes:true});let session;let postCount=0;
+ for(const id of ['fresa','chocolate_recoger']){
+  const recipe=suggestedRecipe(id);
+  db.zTransaction(()=>db.inventory.setRecipe(id,{ingredients:recipe,addSuggestedIngredients:true}));
+  for(const ingredient of recipe)db.inventory.movement({requestId:randomUUID(),ingredientId:ingredient.ingredientId,kind:'receipt',quantity:ingredient.quantity*5});
  }
- db.inventory.setRecipe('fresa',{ingredients:[{ingredientId:'mix',quantity:100}]});
- db.inventory.setRecipe('chocolate_recoger',{ingredients:[{ingredientId:'cocoa',quantity:20}]});
  const server=makeServer({db,site,liveStripe:true,liveAccountId:account,liveStripeKey:'rk_live_fixture_not_real',liveWebhookSecret:secret,printToken:token,fetcher:async(url,init)=>{
   const path=new URL(url).pathname;
   if(path==='/v1/account')return Response.json({object:'account',id:account,charges_enabled:true});
@@ -60,6 +60,23 @@ test('web con toppings: selección real de la app, checkout, webhook, receta agr
   fetch:(path,options)=>{if(path==='/api/checkout')requests.push(JSON.parse(options.body));return req(path,options);}
  });
  // Storefront selectors below exercise the same events the buyer uses.
+ const expected=[
+  ['Fresa y crema',['extra_fresa','chocolate_recoger']],
+  ['Chicken Waffle Spicy Honey',['extra_miel_picante','extra_pollo']],
+  ['Pollo BBQ',['extra_bbq','extra_pollo']],
+  ['Jamón y queso',['extra_queso','extra_jamon']],
+  ['Plátano con chocolate',['extra_platano','chocolate_recoger']],
+  ['Azúcar y canela',['extra_crema','extra_canela']]
+ ];
+ for(const [name,ids] of expected){
+  await get('products').flat().find(x=>x['aria-label']==='Elegir toppings para '+name).fire('click');
+  assert.deepEqual(get('topping-options').flat().filter(x=>x.tag==='input').map(x=>x.value).sort(),[...ids].sort());
+  await get('topping-cancel').fire('click');
+ }
+ assert.equal(get('products').children.length,7,'los extras no aparecen como productos sueltos');
+ const forged=await post('/api/checkout',{requestId:randomUUID(),expectedStripeMode:'live',mode:'pickup',name:'Solo QA',items:[{id:'pollo_picante',quantity:1,toppings:['chocolate_recoger']}]});
+ assert.equal(forged.status,409);assert.equal((await forged.json()).code,'topping_incompatible');
+ assert.equal(db.list().length,0);assert.equal(postCount,0);
  const selectFresa=()=>get('products').flat().find(x=>x['aria-label']==='Elegir toppings para Fresa y crema');
  await selectFresa().fire('click');
  assert.equal(get('topping-dialog').open,true);
@@ -80,7 +97,7 @@ test('web con toppings: selección real de la app, checkout, webhook, receta agr
  assert.equal(location.destination,session.url);
  const order=db.get(session.metadata.request_id);
  assert.equal(order.payment,'unpaid');
- assert.equal(db.inventory.dto().ingredients.find(x=>x.id==='cocoa').quantity,100);
+ assert.equal(db.inventory.dto().ingredients.find(x=>x.id==='gw-chocolate').quantity,100);
  const claim=async()=>{const r=await post('/api/print/claim',{},{authorization:'Bearer '+token});assert.equal(r.status,200);return (await r.json()).job;};
  assert.equal(await claim(),null);
  const created=Math.floor(Date.now()/1000),event={created,livemode:true,account,type:'checkout.session.completed',data:{object:{...session,status:'complete',payment_status:'paid'}}};
@@ -89,7 +106,8 @@ test('web con toppings: selección real de la app, checkout, webhook, receta agr
  const status=await (await req('/api/status/'+order.folio)).json();
  assert.equal(status.payment,'paid');assert.equal(status.fulfillmentStatus,'received');assert.equal(status.total,20200);
  const stock=db.inventory.dto().ingredients;
- assert.equal(stock.find(x=>x.id==='cocoa').quantity,80);assert.equal(stock.find(x=>x.id==='mix').quantity,200);
+ assert.equal(stock.find(x=>x.id==='gw-fresa').quantity,180);assert.equal(stock.find(x=>x.id==='gw-crema').quantity,105);
+ assert.equal(stock.find(x=>x.id==='gw-chocolate').quantity,80);assert.equal(stock.find(x=>x.id==='gw-mezcla').quantity,300);
  const job=await claim();assert.equal(job.folio,order.folio);
  assert.equal(job.lines.filter(x=>x==='1 x Fresa y crema').length,2);
  assert.equal(job.lines.filter(x=>x.trim()==='+ Chocolate').length,1);
