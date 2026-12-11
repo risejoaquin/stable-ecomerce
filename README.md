@@ -1,101 +1,65 @@
-# Selfcare Sinners — Client Commerce Platform
+# Garden Waffle
 
-Production e-commerce platform powering the Selfcare Sinners brand, built with a modern single-merchant monolith architecture deployed on Railway.
+Tienda en línea y punto de venta para una dark kitchen. Garden Waffle está en `garden-waffle/` y se ejecuta con su propia base de datos, credenciales y servicio. La aplicación reúne tienda, Caja, pedidos, Cocina e inventario.
 
----
+**Accesos:** [Tienda desplegada](https://outstanding-strength-production-a9205eae.up.railway.app/) · [Caja](https://outstanding-strength-production-a9205eae.up.railway.app/caja) · [Estado del servicio](https://outstanding-strength-production-a9205eae.up.railway.app/healthz) · [Versión v1.0.0](https://github.com/risejoaquin/stable-ecomerce/releases/tag/v1.0.0)
 
-## 1. Quick Start & Development
+## Qué incluye
 
-### Prerequisites
-- **Node.js**: v22.x LTS (Recommended)
-- **Package Manager**: npm 10+
-- **Shell**: PowerShell 7+ / Windows Terminal (for QA scripts)
+| Área | Funciones |
+| --- | --- |
+| Tienda | Catálogo, toppings compatibles por waffle, carrito, recogida o entrega y seguimiento por folio. |
+| Caja y pedidos | Ventas de mostrador en efectivo, cálculo del cambio, consulta por canal o folio, tickets, reimpresión y cortes de caja. |
+| Cocina | Pedidos por preparar, listos para recoger o en reparto, con estado y folio. |
+| Menú e inventario | Edición de precios y disponibilidad; recetas por producto, consumo de insumos y ajustes de existencias. |
+| Instagram | Consulta de menú, cotización y confirmación de pedidos en la conversación autorizada; comprobantes de transferencia revisados en Caja. |
+| Comandera | Impresión manual desde el navegador y cola automática por USB en Windows, si el conector está configurado. |
 
-### Installation
-```powershell
-# Install locked dependencies
-npm ci
-```
+WhatsApp tiene un adaptador de pruebas separado; **no forma parte de los canales operativos demostrados**.
 
-### Local Development Scripts
-*All scripts correspond directly to definitions in `package.json`:*
+## Ejecutar en local
 
-| Command | Action |
-| :--- | :--- |
-| `npm run dev` | Starts local development server via `tsx server.ts` |
-| `npm run build` | Compiles client via Vite and bundles server via esbuild to `dist/server.cjs` |
-| `npm start` | Executes production CommonJS server bundle (`node dist/server.cjs`) |
-| `npm run preview` | Previews static client production build via Vite |
-| `npm run clean` | Cleans previous build artifacts (`dist/`, `server.js`) |
+Requiere **Node.js 24 o superior**. Este paquete no tiene dependencias externas de npm. Desde la raíz del repositorio:
 
----
-
-## 2. Quality Gates & Testing
-
-Before opening a Pull Request or pushing changes, run the local quality verification suite:
-
-```powershell
-# 1. Typecheck: TypeScript compilation without emitting output
-npm run lint
-
-# 2. Unit & Integration Tests: Run Vitest test runner
-npm test
-
-# 3. Production Build: Bundle client and server
+```sh
+cd garden-waffle
 npm run build
-
-# 4. Fast Local Quality Gate: PowerShell automated pre-push validation
-npm run qa:fast
+npm test
+npm start
 ```
 
-### Extended Quality Suites
-```powershell
-# Full release candidate validation (security baseline, regression contracts, build)
-npm run qa:release
+Abre [la tienda local](http://localhost:3000/) y [Caja local](http://localhost:3000/caja). El puerto puede cambiarse con `PORT`; SQLite usa `./data/garden.sqlite` por omisión.
 
-# End-to-end customer journey testing (requires server running)
-npm run test:e2e
+| Variable | Para qué sirve |
+| --- | --- |
+| `GW_OPERATOR_KEY` | Abre el acceso a Caja. Usa una clave aleatoria privada de al menos 20 caracteres. |
+| `GW_DB_PATH` | Cambia la ruta del archivo SQLite. |
+| `GW_PUBLIC_URL` | Origen público del servicio, sin ruta, para integraciones que lo requieren. |
+| `GW_PICKUP_ADDRESS` | Dirección pública de recogida, si se configura. |
+| `GW_KITCHEN_PRINT_TOKEN` | Autoriza el conector de impresión. El conector se instala en la PC de la POS-58. |
+| `GW_STRIPE_TEST_KEY`, `GW_STRIPE_WEBHOOK_SECRET` | Habilitan Stripe en el entorno de prueba. No uses claves reales en local. |
 
-# Targeted security baseline audit
-npm run qa:security
-```
+No subas claves, archivos SQLite, tickets con datos personales ni comprobantes al repositorio.
 
----
+## Recorridos de demostración
 
-## 3. Technology Stack & Architecture
+1. **Compra web:** elige un waffle y sus extras, revisa el total del carrito y selecciona recogida o entrega. Para mostrar Stripe sin cobrar dinero real, usa un entorno de prueba. Abrir Checkout no equivale a confirmar un pago.
+2. **Mostrador y Cocina:** registra una venta de prueba en Caja, conserva el folio y consulta ese mismo folio en Pedidos. Muestra Cocina con un pedido que esté listo para pasar a preparación. Para recuperar un ticket existente, vuelve a imprimirlo por folio, sin registrar otra venta.
+3. **Pedido por Instagram:** desde el remitente autorizado, pide el menú y envía un mensaje como «Quiero un waffle de fresa para recoger; pago en efectivo». Confirma el resumen que responde el bot. El adaptador de pruebas usa Zernio y los ajustes de cuenta, perfil y remitente del entorno.
+4. **Transferencia:** el operador compara el comprobante con el abono real. Una imagen por sí sola no confirma el pago. Tras aprobarlo en Caja, el pedido puede pasar a Cocina y a la cola de impresión. Consulta la [guía de cotejo](garden-waffle/docs/TRANSFER_REVIEW.md).
+5. **POS-58:** conecta el USB, comprueba que Windows vea la impresora y usa **Calibrar POS-58** para imprimir sin generar una venta. **Comprobar conexión** consulta el estado del puente; **Reconectar en Windows** inicia la tarea local instalada. «Enviado a Windows» confirma la entrega a la cola, no la salida en papel. Consulta la [guía de instalación y recuperación](garden-waffle/docs/COMANDERA_WINDOWS.md).
 
-- **Frontend Tier**: React 19.0.1, Vite 6.2.3, Tailwind CSS v4, Motion, Lucide Icons, TanStack Query v5, Zustand.
-- **Backend Tier**: Node.js 22 LTS, Express 4.21.2 (`server.ts` bundled with esbuild to `dist/server.cjs`), Helmet, CORS, Pino logging, Sentry error monitoring.
-- **Database & Storage**: Managed PostgreSQL on Supabase Cloud with Row Level Security (RLS) policies and Supabase Storage buckets.
-- **Payment Processing**: Stripe Checkout Sessions and cryptographically verified webhooks (`STRIPE_WEBHOOK_SECRET`).
-- **Transactional Email**: Resend API integration with local database queue (`email_queue`) and asynchronous background worker.
-- **Hosting & Infrastructure**: Single container process on Railway (`heroic-solace`) serving static assets and API routes at `https://selfcaresinners.com`.
+### Integraciones y alcance
 
-For full technical specifications and architectural boundaries, see [**`ARCHITECTURE.md`**](ARCHITECTURE.md).
+- **Stripe:** [prueba privada](garden-waffle/docs/private-stripe-trial.md) y [operación con cobros reales](garden-waffle/docs/public-stripe-live.md) son configuraciones distintas. La disponibilidad de la tienda no confirma un cargo real.
+- **Instagram:** Zernio entrega eventos `message.received` a `POST /webhooks/zernio`. El entorno de pruebas se limita al perfil, la cuenta y el remitente configurados. Las funciones de pedidos, impresión y transferencia se habilitan por separado.
+- **Toppings:** el servidor comprueba qué extras corresponden a cada waffle y conserva esa selección en el pedido. Véase [toppings por waffle](garden-waffle/docs/toppings-por-waffle.md).
 
----
+## Pruebas, despliegue y versiones
 
-## 4. Repository Information Architecture & Governance
+- **Validación local:** `npm run build` comprueba la sintaxis y `npm test` ejecuta la suite. Consulta [Pruebas del piloto](garden-waffle/docs/PRUEBAS_PILOTO.md).
+- **CI/CD:** [GitHub Actions](https://github.com/risejoaquin/stable-ecomerce/actions/workflows/garden-waffle.yml) valida Garden Waffle. Railway despliega desde **main**, con raíz `/garden-waffle`, un servicio independiente, volumen propio en `/app/data` y healthcheck en `/healthz`. Consulta [Despliegue continuo](garden-waffle/docs/DESPLIEGUE_CONTINUO.md).
+- **Versiones:** [v0.1.0](https://github.com/risejoaquin/stable-ecomerce/releases/tag/v0.1.0) conserva el primer piloto como versión de archivo. [v1.0.0](https://github.com/risejoaquin/stable-ecomerce/releases/tag/v1.0.0) es el corte de entrega etiquetado. La etiqueta y el commit desplegado después desde `main` se identifican por separado.
+- **Datos:** el piloto utiliza una instancia con SQLite. Conserva el volumen de Garden Waffle separado de otros servicios y realiza copias privadas fuera del volumen antes de actualizaciones relevantes.
 
-The repository enforces strict enterprise governance standards across all contributions:
-
-| Resource | Scope |
-| :--- | :--- |
-| [**`ARCHITECTURE.md`**](ARCHITECTURE.md) | Technical architecture, runtime components, and CURRENT / PLANNED / FUTURE boundaries. |
-| [**`CONTRIBUTING.md`**](CONTRIBUTING.md) | 10-step development lifecycle, branching strategy, and PR submission rules. |
-| [**`SECURITY.md`**](SECURITY.md) | Responsible disclosure policy, reporting process, and active security controls. |
-| [**`CHANGELOG.md`**](CHANGELOG.md) | Keep a Changelog 1.1 records of milestones, security fixes, and releases. |
-| [**`.github/CODEOWNERS`**](.github/CODEOWNERS) | Path-based code ownership and review assignments across the 3-person team. |
-| [**`AGENTS.md`**](AGENTS.md) | Agent execution protocol, responsibilities, and operating rules. |
-| [**`docs/README.md`**](docs/README.md) | Canonical documentation table of contents and domain directory index. |
-
----
-
-## 5. Historical Context & Archive
-
-Historical development phases, previous macrofase hotfix records (EMERGENCY-DRY, UIX, PERFORMANCE, QA/RELEASE E), and legacy smoke test scripts have been permanently preserved under zero-deletion governance:
-
-- **Historical Project Reports**: [`docs/release/FINAL_PROJECT_STATUS_REPORT.md`](docs/release/FINAL_PROJECT_STATUS_REPORT.md)
-- **Documentation Archive**: [`docs/archive/`](docs/archive/)
-- **Commercial Requirements Archive**: [`docs/commercial/`](docs/commercial/)
-- **QA Automation & Diagnostics**: [`scripts/archive/`](scripts/archive/) and [`scripts/diagnostics/`](scripts/diagnostics/)
+Consulta la [guía de entrega del piloto](garden-waffle/docs/ENTREGA_PILOTO.md) para una revisión por recorrido.
