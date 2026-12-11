@@ -1,4 +1,18 @@
-# Selfcare Sinners — Client Commerce Platform
+# Stable E-Commerce | Garden Waffle
+
+**Garden Waffle** es la tienda en línea y el punto de venta para una dark kitchen, desarrollado como aplicación independiente dentro de este repositorio.
+
+| Acceso | Enlace |
+| --- | --- |
+| Ver la aplicación | [Tienda](https://outstanding-strength-production-a9205eae.up.railway.app/) · [Caja](https://outstanding-strength-production-a9205eae.up.railway.app/caja) |
+| Ejecutar y demostrar el proyecto | [README de Garden Waffle](garden-waffle/README.md) |
+| Consultar la entrega | [Release v1.0.0](https://github.com/risejoaquin/stable-ecomerce/releases/tag/v1.0.0) · [Guía del piloto](garden-waffle/docs/ENTREGA_PILOTO.md) |
+
+Garden Waffle está en `garden-waffle/` y se despliega en su propio servicio de Railway. Para instalarlo o probarlo, usa su guía: los comandos de Selfcare que siguen pertenecen a la aplicación de la raíz.
+
+---
+
+## Selfcare Sinners — Client Commerce Platform
 
 Production e-commerce platform powering the Selfcare Sinners brand, built with a modern single-merchant monolith architecture deployed on Railway.
 
